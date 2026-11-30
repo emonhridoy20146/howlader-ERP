@@ -141,7 +141,7 @@ final class FieldWebhookRecorder
         return match (strstr($type, '.', true)) {
             'customer' => 'customerId',
             'payment' => 'paymentId',
-            'employee', 'attendance' => 'employeeId',
+            'employee', 'attendance', 'payroll' => 'employeeId',
             'hr_settings' => 'branchId',
             default => 'salesInvoiceId',
         };

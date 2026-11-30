@@ -175,6 +175,23 @@ Route::middleware(['auth', 'active-user', 'route-access', 'branch-documents'])->
         Route::post('leave-requests/{leave_request}/approve', [LeaveRequestController::class, 'approve'])->name('leave-requests.approve');
         Route::post('leave-requests/{leave_request}/reject', [LeaveRequestController::class, 'reject'])->name('leave-requests.reject');
         Route::resource('leave-requests', LeaveRequestController::class)->except(['show'])->parameters(['leave-requests' => 'leave_request']);
+        // Payroll v2 (404 unless PAYROLL_V2_ENABLED=true). Permissions are checked in the controller (payroll.*).
+        Route::middleware(\App\Http\Middleware\EnsurePayrollV2Enabled::class)->prefix('payroll')->name('payroll.')->controller(\App\Http\Controllers\PayrollV2Controller::class)->group(function () {
+            Route::get('/', 'index')->name('index');
+            Route::post('generate', 'generate')->name('generate');
+            Route::get('salary-structures', 'structures')->name('structures');
+            Route::put('salary-structures/{employee}', 'updateStructure')->name('structures.update');
+            Route::get('advances', 'advancesIndex')->name('advances');
+            Route::post('advances', 'storeAdvance')->name('advances.store');
+            Route::get('targets', 'targetsIndex')->name('targets');
+            Route::put('targets', 'updateTargets')->name('targets.update');
+            Route::get('lines/{line}', 'editLine')->name('lines.edit');
+            Route::put('lines/{line}', 'updateLine')->name('lines.update');
+            Route::get('{run}', 'show')->whereNumber('run')->name('show');
+            Route::get('{run}/export', 'export')->whereNumber('run')->name('export');
+            Route::post('{run}/finalize', 'finalize')->whereNumber('run')->name('finalize');
+            Route::post('{run}/disburse', 'disburse')->whereNumber('run')->name('disburse');
+        });
         Route::post('salary-sheets/{salary_sheet}/finalize', [SalarySheetController::class, 'finalize'])->name('salary-sheets.finalize');
         Route::resource('salary-sheets', SalarySheetController::class)->only(['index', 'store', 'show', 'destroy'])->parameters(['salary-sheets' => 'salary_sheet']);
     });

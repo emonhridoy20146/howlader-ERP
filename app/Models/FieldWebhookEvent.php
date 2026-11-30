@@ -48,6 +48,9 @@ class FieldWebhookEvent extends Model
     /** HR attendance v2: shift / weekly off / holiday / duty-rate setting changed (branchId or employeeId). */
     public const HR_SETTINGS_CHANGED = 'hr_settings.changed';
 
+    /** Payroll v2: an employee's payslip, advance or target changed (employeeId, + branchId for context). */
+    public const PAYROLL_CHANGED = 'payroll.changed';
+
     /** Id fields a payload may carry, in body order. */
     public const ID_FIELDS = ['customerId', 'salesInvoiceId', 'paymentId', 'employeeId', 'branchId'];
 

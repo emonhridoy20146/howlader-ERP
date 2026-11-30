@@ -5,8 +5,10 @@ use App\Http\Controllers\Api\Field\FieldCustomerController;
 use App\Http\Controllers\Api\Field\FieldDirectoryController;
 use App\Http\Controllers\Api\Field\FieldHrAttendanceController;
 use App\Http\Controllers\Api\Field\FieldPaymentController;
+use App\Http\Controllers\Api\Field\FieldPayrollController;
 use App\Http\Controllers\Api\Field\FieldPerformanceController;
 use App\Http\Middleware\EnsureHrAttendanceV2Enabled;
+use App\Http\Middleware\EnsurePayrollV2Enabled;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -47,4 +49,14 @@ Route::middleware(EnsureHrAttendanceV2Enabled::class)->group(function () {
     Route::get('/attendance-summary', [FieldHrAttendanceController::class, 'summary'])->name('hr.attendance-summary');
     Route::get('/off-day-plans', [FieldHrAttendanceController::class, 'plans'])->name('hr.off-day-plans');
     Route::put('/off-day-plans', [FieldHrAttendanceController::class, 'updatePlan'])->name('hr.off-day-plans.update');
+});
+
+// Payroll v2 (404 unless PAYROLL_V2_ENABLED=true). PUT /employee-targets needs `field-api.hr-write`.
+Route::middleware(EnsurePayrollV2Enabled::class)->group(function () {
+    Route::get('/payroll/{year}/{month}/lines', [FieldPayrollController::class, 'lines'])
+        ->where(['year' => '\d{4}', 'month' => '\d{1,2}'])->name('payroll.lines');
+    Route::get('/advances', [FieldPayrollController::class, 'advances'])->name('payroll.advances');
+    Route::get('/employee-targets', [FieldPayrollController::class, 'targets'])->name('payroll.employee-targets');
+    Route::put('/employee-targets', [FieldPayrollController::class, 'updateTargets'])->name('payroll.employee-targets.update');
+    Route::get('/employee-performance', [FieldPayrollController::class, 'performance'])->name('payroll.employee-performance');
 });

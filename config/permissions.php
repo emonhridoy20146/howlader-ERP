@@ -659,6 +659,40 @@ return [
                         ],
                     ],
                 ],
+                'payroll-v2' => [
+                    'label' => 'Payroll (v2)',
+                    'permissions' => [
+                        'payroll.view' => [
+                            'label' => 'View payroll (v2)',
+                            'description' => 'See monthly payroll sheets, salary components, advances and employee targets.',
+                            'sensitive' => true,
+                        ],
+                        'payroll.edit' => [
+                            'label' => 'Prepare payroll (v2)',
+                            'description' => 'Generate / recalculate a draft payroll, edit line values with a reason, set salary components.',
+                            'sensitive' => true,
+                        ],
+                        'payroll.finalize' => [
+                            'label' => 'Finalize payroll (v2)',
+                            'description' => 'Finalize a month: posts the salary journal and locks that month\'s attendance.',
+                            'sensitive' => true,
+                        ],
+                        'payroll.disburse' => [
+                            'label' => 'Pay salaries (v2)',
+                            'description' => 'Record salary payments from a wallet (posts to the GL).',
+                            'sensitive' => true,
+                        ],
+                        'payroll.advances' => [
+                            'label' => 'Give employee advances',
+                            'description' => 'Record an advance paid to an employee from a wallet (posts to the GL).',
+                            'sensitive' => true,
+                        ],
+                        'payroll.targets' => [
+                            'label' => 'Set employee targets',
+                            'description' => 'Set monthly sales / collection targets per employee.',
+                        ],
+                    ],
+                ],
             ],
         ],
 
