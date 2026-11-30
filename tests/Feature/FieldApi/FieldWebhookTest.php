@@ -426,7 +426,7 @@ class FieldWebhookTest extends TestCase
         $after = $this->api()->getJson('/api/field/v1/changes?since='.$first.'&limit=1')->assertOk();
         $this->assertSame(['employee.updated'], array_column($after->json('data'), 'type'));
         $this->assertTrue($after->json('meta.has_more'));
-        $this->assertSame($after->json('data.0.id'), $after->json('meta.next_since'));
+        $this->assertSame($after->json('data.0.id'), $after->json('meta.next'));
 
         // occurredAt (UTC, ms) works as a time cursor too.
         $byTime = $this->api()->getJson('/api/field/v1/changes?since='.urlencode($all->json('data.1.occurredAt')))->assertOk();
@@ -436,6 +436,10 @@ class FieldWebhookTest extends TestCase
         $this->api()->getJson('/api/field/v1/changes?since=00000000-0000-0000-0000-000000000000')->assertStatus(410)->assertJsonPath('error.code', 'CURSOR_EXPIRED');
         $this->api()->getJson('/api/field/v1/changes?since=not-a-date')->assertStatus(422)->assertJsonPath('error.code', 'VALIDATION_FAILED');
         $this->flushHeaders()->getJson('/api/field/v1/changes')->assertStatus(401);
+
+        $this->api()->getJson('/api/field/v1/changes?since='.now()->getTimestamp())->assertOk()->assertJsonPath('meta.next', null);
+        config(['field_api.webhook.enabled' => false]);
+        $this->api()->getJson('/api/field/v1/changes')->assertStatus(404);
     }
 
     public function test_sent_events_are_pruned_after_seven_days(): void
