@@ -136,7 +136,8 @@ the ERP is the single source of attendance truth: the field app, admin-web and t
 computed days through `App\Services\Hr\AttendanceDayService`.
 
 Nothing existing is rewritten: `attendance_records` and salary tables are not touched (the grid keeps saving its own
-rows as before). Salary sheets do not use v2 yet; finalizing a month's salary sheet only **locks** v2 days for that month.
+rows as before). The old salary sheets do not use v2; finalizing a month's salary sheet only **locks** v2 days for that month.
+Payroll v2 (below) uses v2 days, and finalizing a payroll v2 month locks them too.
 
 ### Rules (owner, 2026-11-30)
 
@@ -263,6 +264,52 @@ the grid view's extra columns, one `@includeWhen` in `hr/employees/show.blade.ph
 To switch off, set it back to `false` and cache the config: the endpoints and pages answer 404 and the grid is as before;
 the tables can stay.
 
+## Payroll v2: payslips, advances, employee targets
+
+Added 2026-11-30. **Off by default** (`PAYROLL_V2_ENABLED=false`): every endpoint below answers 404 `NOT_FOUND`. Rules,
+screens, GL and deploy steps: `docs/hr/payroll-v2.md`. Reads need only the field token; `PUT /employee-targets` also
+needs `field-api.hr-write` (403 `FORBIDDEN` otherwise).
+
+| Method & path | Query / body | Answer |
+|---|---|---|
+| `GET /payroll/{year}/{month}/lines` | `employee_id?` | `data[]`: payslip lines (below); `meta`: `{month, status: draft\|finalized, finalized_at, totals:{gross, deductions, additions, advance_deduction, net}}`. 404 `NOT_FOUND` when the month has no payroll |
+| `GET /advances` | `employee_id?` | `data[]`: `{id, employee_id, date, amount, planned_monthly_deduction, wallet_id, notes, created_at}`; `balances[]`: `{employee_id, advanced, recovered, outstanding, planned_next_deduction}` (recovered = deducted on finalized payrolls) |
+| `GET /employee-targets` | `month=YYYY-MM` (default this month), `employee_id?` | `data[]`: `{employee_id, month, sales_target, collection_target, notes, updated_at}` (null = no target of that kind) |
+| `PUT /employee-targets` | `{items:[{employee_id, month: "YYYY-MM", sales_target?, collection_target?, notes?}]}` (≤ 500; both null/absent = remove) | the saved rows, or `{employee_id, month, removed: true}` |
+| `GET /employee-performance` | `month=YYYY-MM`, `employee_id?` | `data[]`: `{employee_id, month, sales_target, collection_target, sales, collections, sales_achievement_pct, collection_achievement_pct, branches:[{branch_id, branch_name, sales, sales_count, collections}]}` |
+
+Targets are one total per employee and month across all branches. Achievement uses the same counting as
+`GET /performance` (sales by invoice referrer, collections by collecting employee); `%` is null without a target.
+
+A payslip line:
+
+```json
+{"id":41,"month":"2026-11","status":"finalized","finalized_at":"2026-12-02T10:00:00+06:00","employee_id":7,
+ "employee_code":"EMP-00007","name":"Rahim Uddin","branch_id":3,
+ "components":{"basic_salary":"10000.00","house_rent_allowance":"5000.00","medical_allowance":"1000.00",
+   "transport_allowance":"1000.00","mobile_allowance":"500.00","other_allowance":"500.00"},
+ "gross":"18000.00","per_day_rate":"600.00",
+ "attendance":{"days_in_month":30,"not_employed_days":0,"absent_days":2,"half_days":1,"small_lates":4,
+   "small_late_deduction_days":1,"holidays":1,"weekly_offs":4,"off_day_duties":1,"pending_days":0},
+ "deductions":{"absent":"1200.00","half_day":"300.00","late":"600.00","not_employed":"0.00","total":"2100.00","applied":"2100.00","capped":false},
+ "additions":{"off_day_rate":"300.00","off_day_pay":"300.00","performance_bonus":"0.00","overtime_bonus":"0.00","total":"300.00"},
+ "advance":{"outstanding":"3000.00","planned":"1000.00","deduction":"1000.00","carried_forward":"2000.00"},
+ "net":"15200.00","paid":"0.00","unpaid":"15200.00",
+ "stats":{"present_days":24,"overtime_days":0,"overtime_hours":0,"overtime_avg_min_per_day":0,"sales_target":"50000.00",
+   "sales":"12500.00","sales_achievement_pct":25,"collections":"0.00","collection_achievement_pct":null,"branches":[...]},
+ "manual":["performance_bonus"],"updated_at":"2026-12-01T09:00:00+06:00"}
+```
+
+`manual` lists the values an admin set by hand (each with a reason in the ERP). A draft line can still change; show
+`status` to staff.
+
+**Webhook.** With `FIELD_WEBHOOK_ENABLED=true` the outbox also sends `payroll.changed` with `employeeId` (+ `branchId`)
+when the employee's line is calculated, edited, finalized or paid, an advance is given, or their target changes. Re-read
+`/payroll/{year}/{month}/lines?employee_id=`, `/advances` or `/employee-targets` for that employee (the event carries no month).
+
+**Files.** `app/Http/Controllers/Api/Field/FieldPayrollController.php`, `app/Http/Middleware/EnsurePayrollV2Enabled.php`,
+the routes in `routes/field-api.php`, `tests/Feature/FieldApi/FieldPayrollApiTest.php`.
+
 ## Performance: `GET /api/field/v1/performance`
 
 Added 2026-11-30. Read-only, same bearer token, on whenever the API is on. Sales and collections per branch and per
@@ -323,6 +370,10 @@ Money is a string with two decimals, as elsewhere in this API. `payment_count` c
 
 ## Changes
 
+- **2026-11-30, payroll v2.** New, off by default (`PAYROLL_V2_ENABLED`): see "Payroll v2" above and
+  `docs/hr/payroll-v2.md`. Adds 7 tables, 5 field endpoints, the webhook type `payroll.changed`, ERP payroll screens and
+  the permissions `payroll.view|edit|finalize|disburse|advances|targets`. Old salary sheets are not changed; a finalized
+  payroll v2 month locks its attendance like a finalized salary sheet.
 - **2026-11-30, HR attendance v2.** New, off by default (`HR_ATTENDANCE_V2_ENABLED`): see "HR attendance (v2)" above.
   Adds 8 tables, 14 field endpoints, the webhook types `attendance.changed` and `hr_settings.changed`, ERP settings and
   day pages, and the permissions `field-api.hr-write`, `hr-attendance-settings.manage`, `attendance-record.correct`.
@@ -357,6 +408,7 @@ Money is a string with two decimals, as elsewhere in this API. `payment_count` c
 ```bash
 php artisan test tests/Feature/FieldApi
 php artisan test tests/Unit/AttendanceRulesServiceTest.php tests/Feature/HrAttendanceV2Test.php
+php artisan test tests/Feature/PayrollV2ServiceTest.php tests/Feature/PayrollV2PagesTest.php
 ```
 
 All 25 pass (`php artisan test tests/Feature/FieldApi`; 12 of them in `FieldWebhookTest`, 3 in `FieldPerformanceTest`). The 2026-11-22 change touches only the three field API files above.

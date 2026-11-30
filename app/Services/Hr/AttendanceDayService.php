@@ -12,6 +12,7 @@ use App\Models\HrShift;
 use App\Models\HrWeeklyOff;
 use App\Models\Location;
 use App\Models\OffDayPlan;
+use App\Models\PayrollRun;
 use App\Models\SalarySheet;
 use App\Models\User;
 use App\Services\FieldApi\FieldWebhookRecorder;
@@ -159,7 +160,10 @@ class AttendanceDayService
 
         return SalarySheet::query()
             ->where('period_year', $d->year)->where('period_month', $d->month)
-            ->where('status', SalarySheet::STATUS_FINALIZED)->exists();
+            ->where('status', SalarySheet::STATUS_FINALIZED)->exists()
+            || (PayrollRun::tableReady() && PayrollRun::query()
+                ->where('period_year', $d->year)->where('period_month', $d->month)
+                ->where('status', PayrollRun::STATUS_FINALIZED)->exists());
     }
 
     /** @return array<string, string> "Y-m" => finalized_at */
@@ -175,6 +179,17 @@ class AttendanceDayService
             ->each(function (SalarySheet $s) use (&$out): void {
                 $out[sprintf('%04d-%02d', $s->period_year, $s->period_month)] = (string) ($s->finalized_at ?? now());
             });
+
+        // Payroll v2: a finalized payroll run locks its month too.
+        if (PayrollRun::tableReady()) {
+            PayrollRun::query()->where('status', PayrollRun::STATUS_FINALIZED)
+                ->where(fn ($q) => $q->where('period_year', '>', $start->year)->orWhere(fn ($q2) => $q2->where('period_year', $start->year)->where('period_month', '>=', $start->month)))
+                ->where(fn ($q) => $q->where('period_year', '<', $end->year)->orWhere(fn ($q2) => $q2->where('period_year', $end->year)->where('period_month', '<=', $end->month)))
+                ->get()
+                ->each(function (PayrollRun $r) use (&$out): void {
+                    $out[$r->monthKey()] ??= (string) ($r->finalized_at ?? now());
+                });
+        }
 
         return $out;
     }
