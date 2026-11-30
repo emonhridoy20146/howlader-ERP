@@ -161,6 +161,7 @@ final class FieldPaymentIntake
                     'date' => $paymentDate,
                     'installment_target' => 'waterfall',
                     'notes' => $notes,
+                    'source' => Payment::SOURCE_FIELD_APP,
                 ], (int) $actor->id);
 
                 $body = $this->postedBody($payment, $method);

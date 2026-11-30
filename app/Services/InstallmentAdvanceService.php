@@ -240,6 +240,8 @@ class InstallmentAdvanceService
                 'direction' => 'inbound',
                 'reference_no' => self::REFERENCE,
                 'recorded_by' => $actorUserId,
+                'branch_id' => $invoice->branch_id,
+                'source' => Payment::SOURCE_INSTALLMENT_ADVANCE,
             ]);
 
             PaymentAllocation::create([
@@ -511,6 +513,7 @@ class InstallmentAdvanceService
                 'reference' => self::REFERENCE,
                 'installment_target' => 'advance',
                 'referrer_employee_id' => $invoice->referrer_id,
+                'source' => Payment::SOURCE_INSTALLMENT_ADVANCE,
             ],
             $actorUserId,
         );

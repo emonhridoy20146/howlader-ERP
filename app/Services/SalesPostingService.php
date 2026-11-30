@@ -10,6 +10,7 @@ use App\Exceptions\SerialSaleLedgerIntegrityException;
 use App\Models\AccountsReceivableLedger;
 use App\Models\AuditLog;
 use App\Models\Customer;
+use App\Models\Payment;
 use App\Models\Product;
 use App\Models\SaleLineSerial;
 use App\Models\SalesInvoice;
@@ -122,13 +123,34 @@ class SalesPostingService
         });
 
         foreach ($payments as $paymentData) {
-            $this->paymentService->recordAndAllocate($invoice->fresh(), $paymentData, $actorUserId);
+            $this->paymentService->recordAndAllocate(
+                $invoice->fresh(),
+                self::postingPaymentData($invoice, $paymentData),
+                $actorUserId,
+            );
         }
 
         $invoice = $invoice->fresh();
         if ((float) $invoice->amount_due <= 0.001) {
             $this->paymentService->assignInvoiceNumberWhenCollected($invoice);
         }
+    }
+
+    /**
+     * Payments taken at posting are labelled pos_posting and, when the caller named no collector,
+     * credited to the invoice's referrer (the salesperson who made the sale). Labels only: amounts unchanged.
+     *
+     * @param  array<string, mixed>  $paymentData
+     * @return array<string, mixed>
+     */
+    public static function postingPaymentData(SalesInvoice $invoice, array $paymentData): array
+    {
+        $paymentData['source'] ??= Payment::SOURCE_POS_POSTING;
+        if (empty($paymentData['referrer_employee_id']) && (int) ($invoice->referrer_id ?? 0) > 0) {
+            $paymentData['referrer_employee_id'] = (int) $invoice->referrer_id;
+        }
+
+        return $paymentData;
     }
 
     /**

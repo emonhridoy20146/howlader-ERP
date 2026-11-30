@@ -62,4 +62,5 @@
 		@endif
 	</table>
 	@include('reports.partials.collector-subtotals', ['totals' => $collectorTotals ?? [], 'print' => true])
+	@include('reports.partials.collector-subtotals', ['totals' => $employeeTotals ?? [], 'print' => true, 'title' => 'By collecting employee', 'columnLabel' => 'Collected by (employee)'])
 @endsection
