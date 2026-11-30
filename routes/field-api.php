@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\Field\FieldChangesController;
 use App\Http\Controllers\Api\Field\FieldCustomerController;
 use App\Http\Controllers\Api\Field\FieldDirectoryController;
 use App\Http\Controllers\Api\Field\FieldPaymentController;
@@ -21,3 +22,5 @@ Route::get('/customers/{customerId}/payments', [FieldCustomerController::class, 
 
 Route::post('/payments', [FieldPaymentController::class, 'store'])->name('payments.store');
 Route::get('/payments/by-idempotency-key/{key}', [FieldPaymentController::class, 'byKey'])->name('payments.by-key');
+
+Route::get('/changes', [FieldChangesController::class, 'index'])->name('changes.index');

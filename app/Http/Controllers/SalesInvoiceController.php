@@ -12,6 +12,7 @@ use App\Models\AccountsReceivableLedger;
 use App\Models\AppSetting;
 use App\Models\AuditLog;
 use App\Models\Customer;
+use App\Models\FieldWebhookEvent;
 use App\Models\InstallmentPaymentAllocation;
 use App\Models\InstallmentPlan;
 use App\Models\InstallmentSchedule;
@@ -32,6 +33,7 @@ use App\Models\User;
 use App\Services\ActiveInstallmentInvoiceRevisionService;
 use App\Services\DebtWriteoffService;
 use App\Services\DocumentNumberGenerator;
+use App\Services\FieldApi\FieldWebhookRecorder;
 use App\Services\InstallmentAdvanceService;
 use App\Services\InstallmentInvoiceSyncService;
 use App\Services\InventoryBalanceService;
@@ -1099,6 +1101,12 @@ class SalesInvoiceController extends Controller
                         if (! $hasOtherLinks) {
                             Payment::query()->whereKey($paymentId)->delete();
                         }
+
+                        // Field change webhook: no-op unless FIELD_WEBHOOK_ENABLED, stored after commit, never throws.
+                        app(FieldWebhookRecorder::class)->record(
+                            $hasOtherLinks ? FieldWebhookEvent::PAYMENT_REALLOCATED : FieldWebhookEvent::PAYMENT_DELETED,
+                            ['paymentId' => (int) $paymentId, 'salesInvoiceId' => (int) $lockedInvoice->id, 'customerId' => (int) $lockedInvoice->customer_id, 'branchId' => (int) $lockedInvoice->branch_id],
+                        );
                     }
                 }
 

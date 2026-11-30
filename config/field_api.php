@@ -29,4 +29,21 @@ return [
 
     // Requests per minute for the integration token.
     'rate_per_minute' => (int) env('FIELD_API_RATE_PER_MINUTE', 300),
+
+    // Change webhooks to the field system (docs/field-api/README.md, "Change webhooks").
+    // Off unless FIELD_WEBHOOK_ENABLED=true: then changes are recorded in field_webhook_events and
+    // sent to FIELD_WEBHOOK_URL, signed with FIELD_WEBHOOK_SECRET. A failed send never affects the ERP request.
+    'webhook' => [
+        'enabled' => (bool) env('FIELD_WEBHOOK_ENABLED', false),
+        'url' => (string) env('FIELD_WEBHOOK_URL', ''),
+        'secret' => (string) env('FIELD_WEBHOOK_SECRET', ''),
+        'timeout_seconds' => 5,
+        // Repeated changes to the same record within this many seconds become one event (until its first send).
+        'coalesce_seconds' => (int) env('FIELD_WEBHOOK_COALESCE_SECONDS', 10),
+        // Wait after the 1st, 2nd, 3rd, 4th+ failed attempt; retries stop once an event is older than max_age_hours.
+        'backoff_seconds' => [60, 300, 900, 3600],
+        'max_age_hours' => 24,
+        // Sent (and given-up) events are deleted after this many days.
+        'retention_days' => 7,
+    ],
 ];
