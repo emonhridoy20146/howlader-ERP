@@ -157,6 +157,16 @@ Route::middleware(['auth', 'active-user', 'route-access', 'branch-documents'])->
         Route::resource('pay-scales', PayScaleController::class)->except(['show'])->parameters(['pay-scales' => 'pay_scale']);
         Route::post('employees/{employee}/pay-scale', [EmployeeController::class, 'assignPayScale'])->name('employees.pay-scale.store');
         Route::resource('employees', EmployeeController::class);
+        // HR attendance v2 (404 unless HR_ATTENDANCE_V2_ENABLED=true).
+        Route::middleware(\App\Http\Middleware\EnsureHrAttendanceV2Enabled::class)->prefix('attendance/v2')->name('attendance.v2.')->group(function () {
+            Route::get('settings', [\App\Http\Controllers\HrAttendanceV2Controller::class, 'settings'])->name('settings');
+            Route::put('settings/branches/{location}', [\App\Http\Controllers\HrAttendanceV2Controller::class, 'updateBranch'])->name('settings.branch');
+            Route::put('settings/employee', [\App\Http\Controllers\HrAttendanceV2Controller::class, 'updateEmployee'])->name('settings.employee');
+            Route::post('settings/holidays', [\App\Http\Controllers\HrAttendanceV2Controller::class, 'storeHoliday'])->name('settings.holidays.store');
+            Route::delete('settings/holidays/{holiday}', [\App\Http\Controllers\HrAttendanceV2Controller::class, 'destroyHoliday'])->name('settings.holidays.destroy');
+            Route::get('days/{employee}/{date}', [\App\Http\Controllers\HrAttendanceV2Controller::class, 'day'])->where('date', '\d{4}-\d{2}-\d{2}')->name('day');
+            Route::put('days/{employee}/{date}', [\App\Http\Controllers\HrAttendanceV2Controller::class, 'correct'])->where('date', '\d{4}-\d{2}-\d{2}')->name('day.correct');
+        });
         Route::get('attendance', [AttendanceController::class, 'index'])->name('attendance.index');
         Route::get('attendance/monthly-report', [AttendanceController::class, 'monthlyReport'])->name('attendance.monthly-report');
         Route::get('attendance/monthly-report/print', [AttendanceController::class, 'printMonthlyReport'])->name('attendance.monthly-report.print');

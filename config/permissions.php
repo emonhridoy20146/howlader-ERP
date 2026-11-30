@@ -611,6 +611,26 @@ return [
                     'label' => 'Attendance',
                     'permissions' => $crud('attendance-record'),
                 ],
+                'attendance-v2' => [
+                    'label' => 'Attendance rules (v2)',
+                    'permissions' => [
+                        'hr-attendance-settings.manage' => [
+                            'label' => 'Manage shifts, weekly offs and holidays',
+                            'description' => 'Change branch/employee shifts, weekly offs, holidays and off-day duty rates.',
+                            'sensitive' => true,
+                        ],
+                        'attendance-record.correct' => [
+                            'label' => 'Correct attendance days',
+                            'description' => 'Correct a computed attendance day (times or status) with a reason; history is kept.',
+                            'sensitive' => true,
+                        ],
+                        'field-api.hr-write' => [
+                            'label' => 'Field API: write HR attendance',
+                            'description' => 'For the field integration user only: write punches, corrections, plans and HR settings through /api/field/v1.',
+                            'sensitive' => true,
+                        ],
+                    ],
+                ],
                 'leave' => [
                     'label' => 'Leave',
                     'permissions' => $crud('leave-type') + $crud('leave-request') + [

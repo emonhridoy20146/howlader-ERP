@@ -128,6 +128,141 @@ Answer: `{"data":[…events…],"meta":{"next":"<last id>"|null,"has_more":false
 
 To switch off, set `FIELD_WEBHOOK_ENABLED=false` and run `php artisan config:cache`. Recording and sending stop at once; the table can stay.
 
+## HR attendance (v2): shifts, weekly offs, holidays, punches
+
+Added 2026-11-30. **Off by default** (`HR_ATTENDANCE_V2_ENABLED=false`): every endpoint below answers 404, the ERP
+settings pages answer 404, and the attendance grid and employee profile look and behave exactly as before. When on,
+the ERP is the single source of attendance truth: the field app, admin-web and the ERP screens all read the same
+computed days through `App\Services\Hr\AttendanceDayService`.
+
+Nothing existing is rewritten: `attendance_records` and salary tables are not touched (the grid keeps saving its own
+rows as before). Salary sheets do not use v2 yet; finalizing a month's salary sheet only **locks** v2 days for that month.
+
+### Rules (owner, 2026-11-30)
+
+All times are Asia/Dhaka wall-clock (`config/hr_attendance.php`).
+
+| Topic | Rule |
+|---|---|
+| Shift | Employee override (`hr_shifts.employee_id`) → the employee's profile check-in/out times → branch shift → default 10:00–19:00. Grace 15 min. Branch = the employee's lowest-id branch. |
+| Weekly off | Employee override → branch weekdays (e.g. `["fri"]`). |
+| Holiday | Issued by admin for all branches (`branch_ids: null`) or selected branches. Paid. Wins over weekly off. |
+| No check-in on a working day | Absent (`pending` while the day is not over). No leave balances. A check-out with no check-in is still absent (correct it). |
+| Late | From shift start to first check-in. ≤ 15 min: not late. > 15 and < 120 min: **small**. ≥ 120 min: **big** = half duty that day (`status: half_day`). |
+| Late deduction (month) | `floor(small lates / 3) + 0.5 × big lates` days. Resets monthly. |
+| Off-day duty | On a weekly off, first check-in **before 16:00** = off-day duty (`status: off_day_duty`), paid at the employee's rate (default 300, editable). Counts whether or not the staff pre-selected work. |
+| Off-day overtime | On a weekly off, minutes after **21:00**, regardless of check-in time. |
+| Normal overtime | Minutes after shift end. Shown as stats; paid manually. |
+| Midnight | Punches before 04:00 belong to the previous day, so an out at 00:30 closes yesterday (overtime included). Overnight shifts (end ≤ start) end the next day. |
+| Off-day plan | Staff may choose `work`/`off` for a weekly off from 2 days before (00:00) until 12:00 that day. Plan only: counting depends on check-in time. |
+| Manual entry | ERP grid times (status present/half day) become manual punches `erp-grid:{employee}:{date}:in|out` and go through the same rules. Other grid statuses remove those grid punches. |
+| Correction | ERP day page or `PUT /attendance-days/{employee}/{date}`: override first in / last out and/or force a status (`present` waives the late penalty; `half_day` replaces it; `absent`, `holiday`, `weekly_off`; `auto` = rules decide). A reason is required; every correction is kept in `attendance_day_corrections` (who, when, why, before/after). |
+| Lock | Once the month's salary sheet is finalized, its days are frozen on next read (`locked: true`) and corrections answer 409 `LOCKED`. Punches for a locked day are stored but do not change it. |
+
+Day `status`: `present`, `half_day`, `absent`, `holiday`, `weekly_off`, `off_day_duty`, `pending`, `not_employed`.
+Month `payable_days` = present + half days + holidays + weekly offs (incl. off-day duties) − late deduction days − 0.5 × manual half days.
+
+### Permissions
+
+- Reads need only the field token. **Every write** needs the integration user to hold `field-api.hr-write`
+  (403 `FORBIDDEN` otherwise). Grant it to the integration role in the ERP role editor; it is separate from `payment.create`.
+- ERP screens: viewing follows attendance access (`attendance-record.view-any`); changing rules needs
+  `hr-attendance-settings.manage`; correcting a day needs `attendance-record.correct`.
+
+### Endpoints (`/api/field/v1`, bearer token)
+
+| Method & path | Body / query | Answer |
+|---|---|---|
+| `GET /shifts` | | `data[]`: `{id, scope: branch\|employee, branch_id, employee_id, start_time, end_time, grace_minutes, updated_at}`, `defaults` |
+| `PUT /shifts` | `{items:[{branch_id \| employee_id, start_time:"HH:MM", end_time, grace_minutes?}]}`; `{employee_id, clear:true}` removes an override | the saved rows |
+| `GET /weekly-offs` | | `data[]`: `{id, scope, branch_id, employee_id, weekdays:["fri"]}` |
+| `PUT /weekly-offs` | `{items:[{branch_id \| employee_id, weekdays:["sun".."sat"]}]}` or `clear:true` | the saved rows |
+| `GET /holidays` | `year` or `from`/`to` | `data[]`: `{id, date, name, branch_ids: null\|[ids]}` |
+| `PUT /holidays` | `{items:[{id?, date, name, branch_ids?}]}` (no id = new; `branch_ids` empty/absent = all); `{id, delete:true}` | the saved rows |
+| `GET /hr-employee-rules` | | `{employee_id, off_day_duty_rate, is_default}` per employee |
+| `PUT /hr-employee-rules` | `{items:[{employee_id, off_day_duty_rate: number\|null}]}` (null = default) | as GET |
+| `POST /attendance-events` | `{events:[{client_id, employee_id, type: in\|out\|break_start\|break_end, at: ISO-8601, source?: app\|manual\|system, lat?, lng?, accuracy_m?, selfie_url?, device?, note?}]}` (≤ 500) | per event `{client_id, status: created\|duplicate, id, attendance_date, locked}` |
+| `GET /attendance-days` | `from`, `to` (≤ 62 days, default today), `employee_id` or `branch_id` (default all active) | `data[]`: day (below) |
+| `PUT /attendance-days/{employee}/{date}` | `{first_in?: "HH:MM"\|ISO\|null, last_out?, status?: auto\|present\|absent\|half_day\|holiday\|weekly_off, reason, actor_name?}` | the corrected day |
+| `GET /attendance-summary` | `month=YYYY-MM`, `employee_id` or `branch_id` | per employee: `present_days, absent_days, half_days, manual_half_days, holidays, weekly_offs, off_day_duties, pending_days, small_lates, big_lates, late_deduction_days, overtime_normal_min, overtime_off_day_min, overtime_days, payable_days, off_day_duty_rate, off_day_duty_pay, locked` |
+| `GET /off-day-plans` | `from`, `to`, `employee_id` or `branch_id` | `{employee_id, date, choice, chosen_at, source}` |
+| `PUT /off-day-plans` | `{employee_id, date, choice: work\|off}` | the plan; 422 `PLAN_WINDOW_CLOSED` / `NOT_OFF_DAY` |
+
+Punch `client_id` makes the batch idempotent: a repeat answers `duplicate` with the first event's id (the first one wins).
+A punch more than 10 minutes in the future is refused (422). Send `at` with its offset; the ERP converts to Dhaka time.
+`actor_name` records who corrected a day in admin-web (the ERP user is the integration user).
+
+A day:
+
+```json
+{"employee_id":7,"date":"2026-11-23","status":"present","day_kind":"working","branch_id":3,"holiday_name":null,
+ "shift_start":"10:00","shift_end":"19:00","first_in":"2026-11-23T10:30:00+06:00","last_out":"2026-11-23T20:00:00+06:00",
+ "late_min":30,"late_kind":"small","half_day":false,"off_day_duty":false,"overtime_min":60,"plan_choice":null,
+ "source":"app","correction":null,"locked":false}
+```
+
+`source`: `app`, `manual`, `system`, `mixed`, `correction` or `none`. `correction` (when set): `{status, first_in, last_out, reason, by_user_id, by_name, at}`.
+
+Errors use the usual shape `{message, error:{code, details}}`: `VALIDATION_FAILED` (422), `FORBIDDEN` (403),
+`NOT_FOUND` (404), `LOCKED` (409), `FUTURE_DATE`, `PLAN_WINDOW_CLOSED`, `NOT_OFF_DAY` (422).
+
+### Webhooks
+
+With `FIELD_WEBHOOK_ENABLED=true` the existing outbox also sends:
+
+| `type` | When | Ids |
+|---|---|---|
+| `attendance.changed` | a punch was stored, a day corrected or an off-day plan set | `employeeId`, `branchId` |
+| `hr_settings.changed` | a branch shift / weekly off changed, or a holiday for that branch (all-branch holidays send one per active branch) | `branchId` |
+| `hr_settings.changed` | an employee's shift / weekly off override or duty rate changed | `employeeId` (+ `branchId` for context) |
+
+Re-read `/attendance-days` (or `/shifts`, `/weekly-offs`, `/holidays`) for the ids given. Days computed from a settings
+change are refreshed on the next read; no bulk recompute runs.
+
+### ERP screens
+
+- **HR · Attendance** (grid): with v2 on, extra columns Computed status, In/out, Late, Overtime and a Details link; a
+  "Shifts, offs & holidays" button.
+- **Shifts, offs & holidays** (`/hr/attendance/v2/settings`): branch defaults, employee overrides (shift, weekly off,
+  off-day duty rate), holidays for all or selected branches.
+- **Attendance day** (`/hr/attendance/v2/days/{employee}/{date}`): computed day, punches with source/device/location,
+  correction form and correction history.
+- **Employee profile**: this month's attendance summary, and overtime (days, normal, off-day, total) for this month and
+  the last 6 months with the monthly average and off-day duty count.
+
+### Tables (one migration, new tables only)
+
+`database/migrations/2026_11_30_100001_create_hr_attendance_v2_tables.php`: `hr_shifts`, `hr_weekly_offs`,
+`hr_holidays`, `hr_employee_rules`, `off_day_plans`, `attendance_events`, `attendance_days`,
+`attendance_day_corrections`. `down()` drops only these.
+
+### Files
+
+New: `config/hr_attendance.php`, `app/Services/Hr/{AttendanceRulesService, AttendanceDayService, HrSettingsService,
+AttendanceGridBridge, HrAttendanceException}.php`, `app/Models/{HrShift, HrWeeklyOff, HrHoliday, HrEmployeeRule,
+OffDayPlan, AttendanceEvent, AttendanceDay, AttendanceDayCorrection}.php`, `app/Casts/DateOnly.php`,
+`app/Http/Controllers/Api/Field/FieldHrAttendanceController.php`, `app/Http/Controllers/HrAttendanceV2Controller.php`,
+`app/Http/Middleware/EnsureHrAttendanceV2Enabled.php`, `resources/views/hr/attendance-v2/*`, tests
+`tests/Unit/AttendanceRulesServiceTest.php`, `tests/Feature/FieldApi/FieldHrAttendanceApiTest.php`,
+`tests/Feature/HrAttendanceV2Test.php`.
+
+Small hooks in existing files: routes (`routes/field-api.php`, `routes/web.php`), three permissions in
+`config/permissions.php`, two calls in `AttendanceController` (computed columns, grid → punches; both no-ops while off),
+the grid view's extra columns, one `@includeWhen` in `hr/employees/show.blade.php`, the two webhook types in
+`FieldWebhookEvent` / `FieldWebhookRecorder`, and `FieldApiError::render()`.
+
+### Turn it on (production)
+
+1. Back up the database, deploy, run `php artisan migrate` (creates only the tables above).
+2. Run `php artisan permissions:sync` (or the usual permission sync) so the three new permissions exist, then give
+   `field-api.hr-write` to the field integration role and `hr-attendance-settings.manage` / `attendance-record.correct`
+   to the HR roles that need them.
+3. Set branch shifts and weekly offs on **HR · Attendance → Shifts, offs & holidays** (or `PUT /shifts`, `/weekly-offs`).
+4. `.env`: `HR_ATTENDANCE_V2_ENABLED=true`, then `php artisan config:cache && php artisan route:cache`.
+
+To switch off, set it back to `false` and cache the config: the endpoints and pages answer 404 and the grid is as before;
+the tables can stay.
+
 ## Performance: `GET /api/field/v1/performance`
 
 Added 2026-11-30. Read-only, same bearer token, on whenever the API is on. Sales and collections per branch and per
@@ -188,6 +323,10 @@ Money is a string with two decimals, as elsewhere in this API. `payment_count` c
 
 ## Changes
 
+- **2026-11-30, HR attendance v2.** New, off by default (`HR_ATTENDANCE_V2_ENABLED`): see "HR attendance (v2)" above.
+  Adds 8 tables, 14 field endpoints, the webhook types `attendance.changed` and `hr_settings.changed`, ERP settings and
+  day pages, and the permissions `field-api.hr-write`, `hr-attendance-settings.manage`, `attendance-record.correct`.
+  `attendance_records` and salary data are not changed.
 - **2026-11-30, performance endpoint and payment attribution.** New `GET /performance` (above). Field collections
   are now saved with `payments.source = field_app` and `payments.branch_id` (the invoice's branch); see
   `docs/hr/payment-attribution.md` for the two new payment columns and the backfill command. No change to amounts,
@@ -217,6 +356,7 @@ Money is a string with two decimals, as elsewhere in this API. `payment_count` c
 
 ```bash
 php artisan test tests/Feature/FieldApi
+php artisan test tests/Unit/AttendanceRulesServiceTest.php tests/Feature/HrAttendanceV2Test.php
 ```
 
 All 25 pass (`php artisan test tests/Feature/FieldApi`; 12 of them in `FieldWebhookTest`, 3 in `FieldPerformanceTest`). The 2026-11-22 change touches only the three field API files above.
