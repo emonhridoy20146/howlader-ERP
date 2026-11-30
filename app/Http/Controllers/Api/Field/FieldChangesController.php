@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\Field;
 use App\Http\Controllers\Controller;
 use App\Models\FieldWebhookEvent;
 use App\Services\FieldApi\FieldApiError;
+use App\Services\FieldApi\FieldWebhookRecorder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -13,12 +14,16 @@ use Illuminate\Support\Facades\Validator;
 /**
  * GET /changes?since=<event id | ISO 8601 | unix seconds>&limit=: the change notices kept in
  * field_webhook_events (sent or not, oldest first), so field-api can catch up on missed webhooks.
- * Same body per event as the webhook. Events are kept for FIELD_WEBHOOK retention (7 days).
+ * Same body per event as the webhook. Events are kept 7 days. Answers 404 while FIELD_WEBHOOK_ENABLED is off.
  */
 class FieldChangesController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
+        if (! FieldWebhookRecorder::enabled()) {
+            return (new FieldApiError('NOT_FOUND', 'Not found.', 404))->toResponse();
+        }
+
         $v = Validator::make($request->query(), [
             'since' => ['nullable', 'string', 'max:64'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:500'],
@@ -56,10 +61,10 @@ class FieldChangesController extends Controller
 
         return response()->json([
             'data' => $page->map(fn (FieldWebhookEvent $e) => $e->toBody())->values(),
+            // next: pass as `since` for the following page / poll; null when this page is empty (keep your cursor).
             'meta' => [
-                'next_since' => $page->isNotEmpty() ? (string) $page->last()->id : ($since !== '' ? $since : null),
+                'next' => $page->isNotEmpty() ? (string) $page->last()->id : null,
                 'has_more' => $hasMore,
-                'webhooks_enabled' => (bool) config('field_api.webhook.enabled'),
             ],
         ]);
     }

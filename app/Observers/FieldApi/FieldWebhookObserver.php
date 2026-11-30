@@ -207,7 +207,7 @@ class FieldWebhookObserver
             $ids = [
                 'paymentId' => $paymentId,
                 'salesInvoiceId' => $invoiceId ?: null,
-                'customerId' => $payment?->customer_id ?? $invoice?->customer_id,
+                'customerId' => $invoice?->customer_id ?? $payment?->customer_id,
                 'branchId' => $invoice?->branch_id,
             ];
             if ($payment !== null && (string) ($payment->direction ?? 'inbound') !== 'inbound') {
@@ -232,7 +232,7 @@ class FieldWebhookObserver
 
         return [
             'paymentId' => $paymentId,
-            'customerId' => $customerId ?? $invoice?->customer_id,
+            'customerId' => $invoice?->customer_id ?? $customerId,
             'salesInvoiceId' => $invoice?->id,
             'branchId' => $invoice?->branch_id,
         ];
