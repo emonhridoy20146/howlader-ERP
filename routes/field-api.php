@@ -3,7 +3,9 @@
 use App\Http\Controllers\Api\Field\FieldChangesController;
 use App\Http\Controllers\Api\Field\FieldCustomerController;
 use App\Http\Controllers\Api\Field\FieldDirectoryController;
+use App\Http\Controllers\Api\Field\FieldHrAttendanceController;
 use App\Http\Controllers\Api\Field\FieldPaymentController;
+use App\Http\Middleware\EnsureHrAttendanceV2Enabled;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -24,3 +26,22 @@ Route::post('/payments', [FieldPaymentController::class, 'store'])->name('paymen
 Route::get('/payments/by-idempotency-key/{key}', [FieldPaymentController::class, 'byKey'])->name('payments.by-key');
 
 Route::get('/changes', [FieldChangesController::class, 'index'])->name('changes.index');
+
+// HR attendance v2 (404 unless HR_ATTENDANCE_V2_ENABLED=true). Writes need `field-api.hr-write`.
+Route::middleware(EnsureHrAttendanceV2Enabled::class)->group(function () {
+    Route::get('/shifts', [FieldHrAttendanceController::class, 'shifts'])->name('hr.shifts');
+    Route::put('/shifts', [FieldHrAttendanceController::class, 'updateShifts'])->name('hr.shifts.update');
+    Route::get('/weekly-offs', [FieldHrAttendanceController::class, 'weeklyOffs'])->name('hr.weekly-offs');
+    Route::put('/weekly-offs', [FieldHrAttendanceController::class, 'updateWeeklyOffs'])->name('hr.weekly-offs.update');
+    Route::get('/holidays', [FieldHrAttendanceController::class, 'holidays'])->name('hr.holidays');
+    Route::put('/holidays', [FieldHrAttendanceController::class, 'updateHolidays'])->name('hr.holidays.update');
+    Route::get('/hr-employee-rules', [FieldHrAttendanceController::class, 'employeeRules'])->name('hr.employee-rules');
+    Route::put('/hr-employee-rules', [FieldHrAttendanceController::class, 'updateEmployeeRules'])->name('hr.employee-rules.update');
+    Route::post('/attendance-events', [FieldHrAttendanceController::class, 'storeEvents'])->name('hr.attendance-events.store');
+    Route::get('/attendance-days', [FieldHrAttendanceController::class, 'attendanceDays'])->name('hr.attendance-days');
+    Route::put('/attendance-days/{employeeId}/{date}', [FieldHrAttendanceController::class, 'correctDay'])
+        ->whereNumber('employeeId')->where('date', '\d{4}-\d{2}-\d{2}')->name('hr.attendance-days.correct');
+    Route::get('/attendance-summary', [FieldHrAttendanceController::class, 'summary'])->name('hr.attendance-summary');
+    Route::get('/off-day-plans', [FieldHrAttendanceController::class, 'plans'])->name('hr.off-day-plans');
+    Route::put('/off-day-plans', [FieldHrAttendanceController::class, 'updatePlan'])->name('hr.off-day-plans.update');
+});

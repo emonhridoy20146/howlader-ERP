@@ -129,5 +129,7 @@
             </div>
         </div>
     </section>
+
+    @includeWhen(\App\Services\Hr\AttendanceDayService::enabled(), 'hr.attendance-v2._employee-stats', ['employee' => $employee])
 </div>
 @endsection

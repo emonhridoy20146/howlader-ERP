@@ -24,4 +24,10 @@ final class FieldApiError extends RuntimeException
             'error' => ['code' => $this->errorCode, 'details' => (object) $this->details],
         ], $this->status);
     }
+
+    /** Laravel renders an uncaught FieldApiError with the same body. */
+    public function render(): \Illuminate\Http\JsonResponse
+    {
+        return $this->toResponse();
+    }
 }

@@ -9,6 +9,9 @@
 
     <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap gap-2">
+            @if (\App\Services\Hr\AttendanceDayService::enabled())
+                <a href="{{ route('hr.attendance.v2.settings') }}" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Shifts, offs &amp; holidays</a>
+            @endif
             <a href="{{ route('hr.attendance.monthly-report', ['year' => \Carbon\Carbon::parse($filters['date'])->year, 'month' => \Carbon\Carbon::parse($filters['date'])->month, 'department_id' => $filters['department_id'], 'location_id' => $filters['location_id'] ?? '', 'q' => $filters['q'] ?? '']) }}" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Monthly report</a>
         </div>
     </div>
@@ -66,6 +69,13 @@
                         <th class="px-4 py-3">Check in</th>
                         <th class="px-4 py-3">Check out</th>
                         <th class="px-4 py-3">Notes</th>
+                        @if (! empty($v2Days))
+                            <th class="px-4 py-3">Computed</th>
+                            <th class="px-4 py-3">In / out</th>
+                            <th class="px-4 py-3">Late</th>
+                            <th class="px-4 py-3">Overtime</th>
+                            <th class="px-4 py-3"></th>
+                        @endif
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
@@ -113,9 +123,12 @@
                                 >
                             </td>
                             <td class="px-4 py-3"><input type="text" name="records[{{ $index }}][notes]" value="{{ old("records.$index.notes", $record->notes ?? '') }}" class="w-full min-w-[12rem] rounded-lg border border-slate-300 px-2 py-1.5 text-sm"></td>
+                            @if (! empty($v2Days))
+                                @include('hr.attendance-v2._grid-cells', ['v2Day' => $v2Days[$employee->id] ?? null, 'employee' => $employee, 'date' => $filters['date']])
+                            @endif
                         </tr>
                     @empty
-                        <tr><td colspan="6" class="px-4 py-8 text-center text-slate-500">No active employees match the filters.</td></tr>
+                        <tr><td colspan="{{ empty($v2Days) ? 6 : 11 }}" class="px-4 py-8 text-center text-slate-500">No active employees match the filters.</td></tr>
                     @endforelse
                 </tbody>
             </table>

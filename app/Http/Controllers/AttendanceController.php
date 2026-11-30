@@ -7,6 +7,7 @@ use App\Models\Employee;
 use App\Models\HrDepartment;
 use App\Models\Location;
 use App\Services\AttendanceReportService;
+use App\Services\Hr\AttendanceGridBridge;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -74,7 +75,10 @@ class AttendanceController extends Controller
             ->groupBy('status')
             ->pluck('total', 'status');
 
-        return view('hr.attendance.index', compact('employees', 'records', 'departments', 'locations', 'filters', 'monthStats'));
+        // HR attendance v2 computed columns (empty unless HR_ATTENDANCE_V2_ENABLED=true).
+        $v2Days = app(AttendanceGridBridge::class)->dayColumns($employees, $date);
+
+        return view('hr.attendance.index', compact('employees', 'records', 'departments', 'locations', 'filters', 'monthStats', 'v2Days'));
     }
 
     public function store(Request $request): RedirectResponse
@@ -99,10 +103,12 @@ class AttendanceController extends Controller
             ->pluck('id')
             ->all();
 
+        $savedRows = [];
         foreach ($data['records'] as $row) {
             if (! in_array((int) $row['employee_id'], $allowedEmployeeIds, true)) {
                 continue;
             }
+            $savedRows[] = $row;
 
             AttendanceRecord::query()->updateOrCreate(
                 [
@@ -118,6 +124,9 @@ class AttendanceController extends Controller
                 ]
             );
         }
+
+        // HR attendance v2: the grid's times become manual punches (no-op unless enabled).
+        app(AttendanceGridBridge::class)->syncFromGrid($savedRows, $date, $user);
 
         return redirect()
             ->route('hr.attendance.index', [

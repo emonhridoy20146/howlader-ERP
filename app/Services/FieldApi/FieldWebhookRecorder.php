@@ -83,12 +83,14 @@ final class FieldWebhookRecorder
             }
         }
 
-        $mainId = $clean[self::mainIdField($type)] ?? null;
+        $mainField = self::mainIdFieldFor($type, $clean);
+        $mainId = $clean[$mainField] ?? null;
         if ($mainId === null) {
             return;
         }
 
-        $dedupeKey = $type.'|'.$mainId;
+        // hr_settings.changed is keyed by branch or by employee; keep the two apart.
+        $dedupeKey = $type.'|'.($mainField === self::mainIdField($type) ? '' : $mainField.':').$mainId;
         $now = now();
         $payload = ['occurredAt' => $now->copy()->utc()->format('Y-m-d\TH:i:s.v\Z')] + $clean;
         $window = max(0, (int) config('field_api.webhook.coalesce_seconds', 10));
@@ -139,9 +141,24 @@ final class FieldWebhookRecorder
         return match (strstr($type, '.', true)) {
             'customer' => 'customerId',
             'payment' => 'paymentId',
-            'employee' => 'employeeId',
+            'employee', 'attendance' => 'employeeId',
+            'hr_settings' => 'branchId',
             default => 'salesInvoiceId',
         };
+    }
+
+    /**
+     * hr_settings.changed for one employee's override is keyed by employeeId (its branchId is context only).
+     *
+     * @param  array<string, int>  $ids
+     */
+    public static function mainIdFieldFor(string $type, array $ids): string
+    {
+        if ($type === 'hr_settings.changed' && isset($ids['employeeId'])) {
+            return 'employeeId';
+        }
+
+        return self::mainIdField($type);
     }
 
     private function queueSend(string $eventId): void
