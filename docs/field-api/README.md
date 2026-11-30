@@ -81,7 +81,9 @@ Added 2026-11-30. Off by default (`FIELD_WEBHOOK_ENABLED=false`): then nothing i
 | `X-Field-Timestamp` | unix seconds when this attempt was sent |
 | `X-Field-Signature` | `sha256=` + hex HMAC-SHA256 with key `FIELD_WEBHOOK_SECRET` over `timestamp + "." + rawBody` |
 
-field-api should check the signature against the raw body, refuse timestamps more than about 5 minutes off, and answer 2xx quickly. Any 2xx counts as delivered; anything else, or no answer within 5 s, is retried.
+field-api's receiver is `<field-api base>/api/v1/erp/webhook`; it holds the same secret as `ERP_WEBHOOK_SECRET`. It checks the signature against the raw body and refuses timestamps more than 300 s off (401), answers 404 while its secret is not set, and 200 `{received, eventId, status}` when accepted. Any 2xx counts as delivered; anything else (401, 404 "receiver not ready", 5xx) or no answer within 5 s is retried with the back-off below, never treated as final.
+
+`customerId` is always present on customer, invoice, payment and schedule events when the record has a customer; for invoice and payment events it is the invoice's customer (a payment with no invoice uses its own customer).
 
 | `type` | When |
 |---|---|
@@ -113,7 +115,7 @@ Changes made with bulk SQL updates (some repair/maintenance commands, e.g. `cust
 | `since` | an event `id` (events after it), or a time: ISO 8601 (e.g. an event's `occurredAt`) or unix seconds. Empty = from the oldest kept event |
 | `limit` | 1–500, default 200 |
 
-Answer: `{"data":[…events…],"meta":{"next_since":"<last id>","has_more":false,"webhooks_enabled":true}}`. Pass `meta.next_since` as the next `since`. An event id that is no longer kept answers 410 `CURSOR_EXPIRED`: catch up with a time or the delta sync.
+Answer: `{"data":[…events…],"meta":{"next":"<last id>"|null,"has_more":false}}`. Pass `meta.next` as the next `since`; it is null when the page is empty (keep the cursor you have). Answers 404 while `FIELD_WEBHOOK_ENABLED` is off. An event id that is no longer kept answers 410 `CURSOR_EXPIRED`: catch up with a time or the delta sync.
 
 **Files.** `config/field_api.php` (`webhook` block), `app/Models/FieldWebhookEvent.php`, `app/Services/FieldApi/FieldWebhookRecorder.php`, `app/Services/FieldApi/FieldWebhookSender.php`, `app/Observers/FieldApi/FieldWebhookObserver.php`, `app/Console/Commands/FieldWebhookDispatchCommand.php`, `app/Http/Controllers/Api/Field/FieldChangesController.php`, `database/migrations/2026_11_30_000001_create_field_webhook_events_table.php` (creates only `field_webhook_events`), `tests/Feature/FieldApi/FieldWebhookTest.php`. Existing files get only additions: the observer registration in `FieldApiServiceProvider`, the `/changes` route, the schedule line in `routes/console.php`, and one recorder call in `SalesInvoiceController::forceDelete` (payments removed there with a bulk delete).
 
@@ -121,7 +123,7 @@ Answer: `{"data":[…events…],"meta":{"next_since":"<last id>","has_more":fals
 
 1. Back up the database, deploy, run `php artisan migrate` (creates only `field_webhook_events`).
 2. Make sure the server cron runs the Laravel scheduler every minute: `* * * * * cd /path/to/erp && php artisan schedule:run >> /dev/null 2>&1`. Without it, events are still sent right after each change, but failed ones are not retried and old ones are not pruned.
-3. In `.env`: `FIELD_WEBHOOK_URL=<field-api webhook endpoint, https>`, `FIELD_WEBHOOK_SECRET=<long random string, the same value configured in field-api>`, then `FIELD_WEBHOOK_ENABLED=true`. Run `php artisan config:cache && php artisan route:cache`.
+3. In `.env`: `FIELD_WEBHOOK_URL=https://<field-api base>/api/v1/erp/webhook`, `FIELD_WEBHOOK_SECRET=<long random string, the same value as field-api's ERP_WEBHOOK_SECRET>`, then `FIELD_WEBHOOK_ENABLED=true`. Run `php artisan config:cache && php artisan route:cache`.
 4. Check: change a test customer's address and run `php artisan field-webhook:dispatch`; it prints how many were sent and failed. `field_webhook_events.last_error` shows why a send failed.
 
 To switch off, set `FIELD_WEBHOOK_ENABLED=false` and run `php artisan config:cache`. Recording and sending stop at once; the table can stay.
