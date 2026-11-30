@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\Field\FieldChangesController;
 use App\Http\Controllers\Api\Field\FieldCustomerController;
 use App\Http\Controllers\Api\Field\FieldDirectoryController;
 use App\Http\Controllers\Api\Field\FieldPaymentController;
+use App\Http\Controllers\Api\Field\FieldPerformanceController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -24,3 +25,5 @@ Route::post('/payments', [FieldPaymentController::class, 'store'])->name('paymen
 Route::get('/payments/by-idempotency-key/{key}', [FieldPaymentController::class, 'byKey'])->name('payments.by-key');
 
 Route::get('/changes', [FieldChangesController::class, 'index'])->name('changes.index');
+
+Route::get('/performance', [FieldPerformanceController::class, 'index'])->name('performance.index');

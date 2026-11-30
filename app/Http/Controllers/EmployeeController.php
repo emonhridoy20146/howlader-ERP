@@ -12,6 +12,7 @@ use App\Models\PayScale;
 use App\Services\EmployeeCodeGenerator;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 class EmployeeController extends Controller
@@ -111,7 +112,7 @@ class EmployeeController extends Controller
 
     public function update(Request $request, Employee $employee): RedirectResponse
     {
-        $data = $this->validated($request);
+        $data = $this->validated($request, $employee);
         $locationIds = $data['location_ids'];
         unset($data['location_ids']);
         $employee->update($data);
@@ -153,10 +154,17 @@ class EmployeeController extends Controller
     /**
      * @return array<string, mixed>
      */
-    private function validated(Request $request): array
+    private function validated(Request $request, ?Employee $employee = null): array
     {
         $data = $request->validate([
-            'user_id' => ['nullable', 'exists:users,id'],
+            // One login per employee and one employee per login (enforced here; no DB unique index so existing
+            // duplicates, if any, do not block a deploy; see docs/hr/payment-attribution.md).
+            'user_id' => [
+                'nullable',
+                'integer',
+                'exists:users,id',
+                Rule::unique('employees', 'user_id')->ignore($employee?->id),
+            ],
             'location_ids' => ['nullable', 'array'],
             'location_ids.*' => ['integer', 'exists:locations,id'],
             'hr_department_id' => ['nullable', 'exists:hr_departments,id'],

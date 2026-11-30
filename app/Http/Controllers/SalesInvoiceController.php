@@ -827,7 +827,7 @@ class SalesInvoiceController extends Controller
                 foreach ($payments as $paymentData) {
                     $paymentService->recordAndAllocate(
                         $invoice->fresh(['installmentPlan.schedules']),
-                        $paymentData,
+                        SalesPostingService::postingPaymentData($invoice, $paymentData),
                         auth()->id(),
                     );
                 }

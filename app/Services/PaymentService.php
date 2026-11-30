@@ -28,6 +28,27 @@ class PaymentService
         private readonly InstallmentInvoiceSyncService $installmentSync,
     ) {}
 
+    /**
+     * payments.source for a new inbound payment: the caller's explicit `source` when valid, otherwise
+     * derived from the same flags that shape the payment (historical / backfill / installment advance), else office.
+     * Only labels the row; never affects amounts, allocations or postings.
+     */
+    public static function resolveSource(array $paymentData, bool $skipWalletGl = false, bool $historicalPayment = false): string
+    {
+        $explicit = (string) ($paymentData['source'] ?? '');
+        if (in_array($explicit, Payment::SOURCES, true)) {
+            return $explicit;
+        }
+
+        return match (true) {
+            $historicalPayment || $skipWalletGl => Payment::SOURCE_HISTORICAL,
+            ! empty($paymentData['backfill_only']) => Payment::SOURCE_BACKFILL,
+            InstallmentAdvanceService::isAdvanceReference($paymentData['reference'] ?? null)
+                || ($paymentData['installment_target'] ?? null) === 'advance' => Payment::SOURCE_INSTALLMENT_ADVANCE,
+            default => Payment::SOURCE_OFFICE,
+        };
+    }
+
     public function recordAndAllocate(SalesInvoice $invoice, array $paymentData, int $actorUserId): Payment
     {
         return DB::transaction(function () use ($invoice, $paymentData, $actorUserId): Payment {
@@ -139,6 +160,8 @@ class PaymentService
                 'referrer_employee_id' => isset($paymentData['referrer_employee_id']) && (int) $paymentData['referrer_employee_id'] > 0
                     ? (int) $paymentData['referrer_employee_id']
                     : null,
+                'branch_id' => $invoice->branch_id,
+                'source' => self::resolveSource($paymentData, $skipWalletGl, $historicalPayment),
             ]);
 
             $allocation = PaymentAllocation::create([

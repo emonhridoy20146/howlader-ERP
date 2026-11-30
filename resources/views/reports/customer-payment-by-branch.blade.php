@@ -118,6 +118,7 @@
 	</div>
 
 	@include('reports.partials.collector-subtotals', ['totals' => $collectorTotals ?? []])
+	@include('reports.partials.collector-subtotals', ['totals' => $employeeTotals ?? [], 'title' => 'By collecting employee', 'columnLabel' => 'Collected by (employee)'])
 
 	<div>{{ $rows->links() }}</div>
 </div>
