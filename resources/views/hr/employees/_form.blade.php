@@ -3,6 +3,9 @@
     $designations = \App\Models\HrDesignation::query()->where('is_active', true)->orderBy('name')->get(['id', 'name']);
     $locations = $locations ?? \App\Models\Location::query()->where('is_active', true)->orderBy('name')->get(['id', 'name']);
     $users = \App\Models\User::query()->where('is_active', true)->orderBy('name')->get(['id', 'name', 'email']);
+    $linkedUserIds = \App\Models\Employee::query()->whereNotNull('user_id')
+        ->when(isset($employee) && $employee?->id, fn ($q) => $q->where('id', '!=', $employee->id))
+        ->pluck('employee_code', 'user_id');
     $selectedLocations = collect(old('location_ids', $employee->locations?->pluck('id')->all() ?? []))->map(fn ($id) => (int) $id)->all();
 @endphp
 @csrf
@@ -45,9 +48,11 @@
         <select name="user_id" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2">
             <option value="">None</option>
             @foreach ($users as $user)
-                <option value="{{ $user->id }}" @selected(old('user_id', $employee->user_id ?? '') == $user->id)>{{ $user->name }} ({{ $user->email }})</option>
+                <option value="{{ $user->id }}" @selected(old('user_id', $employee->user_id ?? '') == $user->id) @disabled($linkedUserIds->has($user->id))>{{ $user->name }} ({{ $user->email }}){{ $linkedUserIds->has($user->id) ? ' — linked to '.$linkedUserIds->get($user->id) : '' }}</option>
             @endforeach
         </select>
+        <p class="mt-1 text-xs text-slate-500">The ERP login this employee uses. One login per employee; used to credit their sales and collections.</p>
+        @error('user_id')<p class="mt-1 text-sm text-rose-600">{{ $message }}</p>@enderror
     </div>
     <div>
         <label class="text-sm font-medium">Department</label>

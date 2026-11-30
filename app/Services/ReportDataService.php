@@ -2613,6 +2613,59 @@ class ReportDataService
     }
 
     /**
+     * Same scope as {@see monthlyCollectionCollectorTotals()}, grouped by the collecting employee
+     * (payments.referrer_employee_id) instead of the user who keyed the payment. Sums to the same period total;
+     * payments with no employee form one "No employee" row.
+     *
+     * @param  Collection<int, int>  $invoiceIds
+     * @return list<array{employee_id: int|null, collector: string, payment_count: int, amount: float}>
+     */
+    public function monthlyCollectionEmployeeTotals(array $filters, Collection $invoiceIds): array
+    {
+        if ($invoiceIds->isEmpty()) {
+            return [];
+        }
+
+        [$rangeStart, $rangeEnd] = $this->monthlyCollectionDateBounds($filters);
+        $q = DB::table('payment_allocations')
+            ->join('payments', 'payments.id', '=', 'payment_allocations.payment_id')
+            ->leftJoin('employees as collecting_employees', 'collecting_employees.id', '=', 'payments.referrer_employee_id')
+            ->whereIn('payment_allocations.sales_invoice_id', $invoiceIds->all())
+            ->where('payments.direction', 'inbound')
+            ->whereDate('payments.payment_date', '>=', $rangeStart)
+            ->whereDate('payments.payment_date', '<=', $rangeEnd);
+        $this->applyCollectorCondition($q, (string) ($filters['collector_id'] ?? ''));
+
+        return $this->employeeCollectionTotals(
+            $q->groupBy('payments.referrer_employee_id')
+                ->selectRaw('payments.referrer_employee_id as employee_id, MAX(collecting_employees.employee_code) as employee_code, MAX(collecting_employees.first_name) as first_name, MAX(collecting_employees.last_name) as last_name, COUNT(DISTINCT payments.id) as payment_count, COALESCE(SUM(payment_allocations.allocated_amount), 0) as amount')
+                ->orderByDesc('amount')
+                ->get()
+        );
+    }
+
+    /**
+     * @param  Collection<int, object>  $rows
+     * @return list<array{employee_id: int|null, collector: string, payment_count: int, amount: float}>
+     */
+    private function employeeCollectionTotals(Collection $rows): array
+    {
+        return $rows->map(function ($r): array {
+            $name = trim(trim((string) $r->first_name).' '.trim((string) $r->last_name));
+            $label = $r->employee_id === null
+                ? 'No employee'
+                : trim(($r->employee_code ? $r->employee_code.' · ' : '').($name !== '' ? $name : 'Employee #'.$r->employee_id));
+
+            return [
+                'employee_id' => $r->employee_id !== null ? (int) $r->employee_id : null,
+                'collector' => $label,
+                'payment_count' => (int) $r->payment_count,
+                'amount' => round((float) $r->amount, 2),
+            ];
+        })->values()->all();
+    }
+
+    /**
      * @param  array{q: string, branch_id: string, date_from: string, date_to: string}  $filters
      * @return array{0: string, 1: string}
      */
@@ -2827,6 +2880,7 @@ class ReportDataService
             'total_paid' => $totalPaid,
             'period_paid' => $periodPaid,
             'collector_totals' => $this->monthlyCollectionCollectorTotals($filters, $invoiceIds),
+            'employee_totals' => $this->monthlyCollectionEmployeeTotals($filters, $invoiceIds),
             'total_customers' => $customerIds->count(),
             'total_invoices' => $invoiceIds->count(),
         ];
@@ -4736,6 +4790,23 @@ class ReportDataService
     }
 
     /**
+     * Same scope as {@see customerPaymentByBranchCollectorTotals()}, grouped by the collecting employee
+     * (payments.referrer_employee_id). Payments with no employee form one "No employee" row.
+     *
+     * @return list<array{employee_id: int|null, collector: string, payment_count: int, amount: float}>
+     */
+    public function customerPaymentByBranchEmployeeTotals(array $filters): array
+    {
+        return $this->employeeCollectionTotals(
+            DB::query()->fromSub($this->customerPaymentByBranchBaseQuery($filters), 't')
+                ->selectRaw('t.referrer_employee_id as employee_id, MAX(t.payment_referrer_code) as employee_code, MAX(t.payment_referrer_first_name) as first_name, MAX(t.payment_referrer_last_name) as last_name, COUNT(DISTINCT t.payment_id) as payment_count, COALESCE(SUM(t.allocated_amount), 0) as amount')
+                ->groupBy('t.referrer_employee_id')
+                ->orderByDesc('amount')
+                ->get()
+        );
+    }
+
+    /**
      * Allocated amount and payment count per collector for the whole filtered report.
      *
      * @return list<array{collector_id: int|null, collector: string, payment_count: int, amount: float}>
@@ -5505,6 +5576,7 @@ class ReportDataService
             'filterBranches' => $this->salesSummaryFilterBranches(),
             'collectors' => $this->paymentCollectorOptions(),
             'collectorTotals' => $this->customerPaymentByBranchCollectorTotals($filters),
+            'employeeTotals' => $this->customerPaymentByBranchEmployeeTotals($filters),
         ];
     }
 
@@ -5523,6 +5595,7 @@ class ReportDataService
             'filterSummary' => $this->customerPaymentByBranchFilterSummary($filters),
             'kpis' => $this->customerPaymentByBranchKpis($filters),
             'collectorTotals' => $this->customerPaymentByBranchCollectorTotals($filters),
+            'employeeTotals' => $this->customerPaymentByBranchEmployeeTotals($filters),
         ];
     }
 

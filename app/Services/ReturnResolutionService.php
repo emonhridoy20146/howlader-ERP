@@ -556,6 +556,8 @@ class ReturnResolutionService
             'reference_no' => $data['reference_no'] ?? null,
             'notes' => 'Refund for '.$returnOrder->return_number,
             'recorded_by' => $actorUserId,
+            'branch_id' => $returnOrder->branch_id,
+            'source' => Payment::SOURCE_OFFICE,
         ]);
     }
 

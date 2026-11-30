@@ -349,6 +349,7 @@ class ReportController extends Controller
             'kpis' => $data['kpis'],
             'filterBranches' => $data['filterBranches'],
             'collectorTotals' => $data['collectorTotals'],
+            'employeeTotals' => $data['employeeTotals'],
         ]);
     }
 
@@ -1144,6 +1145,7 @@ class ReportController extends Controller
             'rows' => $payload['rows'],
             'kpis' => $payload['kpis'],
             'collectorTotals' => $payload['collectorTotals'],
+            'employeeTotals' => $payload['employeeTotals'],
         ]);
     }
 

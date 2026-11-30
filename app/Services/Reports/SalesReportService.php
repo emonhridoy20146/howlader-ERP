@@ -176,7 +176,7 @@ class SalesReportService
     {
         return SalesInvoice::query()
             ->leftJoin('employees as referrers', 'referrers.id', '=', 'sales_invoices.referrer_id')
-            ->where('sales_invoices.status', 'posted')
+            ->tap(fn (Builder $query) => $this->applyRepresentativeWiseSalesStatusFilter($query))
             ->tap(fn (Builder $query) => $this->applyRepresentativeWiseSalesFilters($query, $filters))
             ->select([
                 'sales_invoices.referrer_id as representative_id',
@@ -207,7 +207,7 @@ class SalesReportService
             ->leftJoin('employees as referrers', 'referrers.id', '=', 'sales_invoices.referrer_id')
             ->leftJoin('customers', 'customers.id', '=', 'sales_invoices.customer_id')
             ->leftJoin('locations', 'locations.id', '=', 'sales_invoices.branch_id')
-            ->where('sales_invoices.status', 'posted')
+            ->tap(fn (Builder $query) => $this->applyRepresentativeWiseSalesStatusFilter($query))
             ->tap(fn (Builder $query) => $this->applyRepresentativeWiseSalesFilters($query, $filters))
             ->select([
                 'sales_invoices.id',
@@ -286,6 +286,18 @@ class SalesReportService
             ->when($filters['date_to'] !== '', fn ($query) => $query->whereDate('payments.payment_date', '<=', $filters['date_to']))
             ->orderBy('payments.payment_date')
             ->orderBy('payments.id');
+    }
+
+    /**
+     * Posted invoices only (the long-standing rule), or, with config('reports.representative_sales_include_active_installments')
+     * on, every invoice counted as a sale elsewhere ({@see SalesInvoice::scopeCountedAsPostedSale()}: posted + active
+     * installment invoices).
+     */
+    private function applyRepresentativeWiseSalesStatusFilter(Builder $query): Builder
+    {
+        return config('reports.representative_sales_include_active_installments')
+            ? $query->whereIn('sales_invoices.status', ['posted', 'active'])
+            : $query->where('sales_invoices.status', 'posted');
     }
 
     /**

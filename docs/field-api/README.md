@@ -128,8 +128,70 @@ Answer: `{"data":[…events…],"meta":{"next":"<last id>"|null,"has_more":false
 
 To switch off, set `FIELD_WEBHOOK_ENABLED=false` and run `php artisan config:cache`. Recording and sending stop at once; the table can stay.
 
+## Performance: `GET /api/field/v1/performance`
+
+Added 2026-11-30. Read-only, same bearer token, on whenever the API is on. Sales and collections per branch and per
+employee for a period, for the field app's targets and HR screens.
+
+| Query | Meaning |
+|---|---|
+| `from`, `to` | required, `YYYY-MM-DD`, both inclusive, `to` ≥ `from`, at most 366 days |
+| `branch_id` | optional: one branch (the invoice's branch) |
+| `employee_id` | optional: only that employee's sales (invoice referrer) and collections (collecting employee) |
+
+Errors: 422 `VALIDATION_FAILED` with the field messages in `error.details`.
+
+**What is counted.**
+
+- **Sales**: invoices counted as sales in the ERP (status `posted`, plus `active` installment invoices), dated
+  (`invoice_date`) in the period, without fully returned ones (status `returned`, or every line returned); drafts and
+  cancelled invoices are left out. Credited to the invoice referrer (`sales_invoices.referrer_id`), amount =
+  `grand_total`, split by sale type (`cash` = the ERP's `default`, `credit`, `installment`).
+- **Collections**: inbound payments dated (`payment_date`) in the period, on the same set of invoices, counted by
+  the amount allocated to the invoice (the cash part; settlement discounts are not money in). Credited to the
+  collecting employee (`payments.referrer_employee_id`), not to the user who keyed it, so field-app money shows
+  under the person who collected it. Refunds (outbound) are left out. Kinds:
+  `down_payment` (installment advance), `at_sale` (taken when the invoice was posted), `installment` (later
+  payments on installment invoices), `due` (later payments on credit or cash invoices). Channel: `field_app`
+  (recorded through `POST /payments`) or `office` (everything else).
+- **Unattributed**: sales with no referrer and collections with no collecting employee (or one that no longer
+  exists). Without `employee_id`, for every figure in a branch: sum of `employees` + `unattributed` = `totals`, and the
+  sum of the branches = the top `totals`.
+
+Payments recorded before 2026-11-30 have no `source` until `php artisan payments:backfill-attribution` has run (see
+`docs/hr/payment-attribution.md`). Until then such a payment counts as `office`, except an old field-app payment
+(notes start with `[field_app]`), which already counts as `field_app`, and an advance payment (by its reference); an
+old payment taken at posting counts as `due` instead of `at_sale`.
+
+```json
+{"data":{"from":"2026-11-01","to":"2026-11-30","branch_id":null,"employee_id":null,"currency":"BDT",
+ "totals":{"sales":{...},"collections":{...}},
+ "branches":[{"branch_id":3,"branch_code":"B03","branch_name":"Bhanga",
+   "totals":{"sales":{...},"collections":{...}},
+   "unattributed":{"sales":{...},"collections":{...}},
+   "employees":[{"employee_id":12,"employee_code":"EMP-00012","name":"Rahim Uddin","user_id":40,
+     "sales":{"count":3,"amount":"61000.00",
+       "cash":{"count":1,"amount":"15000.00"},"credit":{"count":0,"amount":"0.00"},"installment":{"count":2,"amount":"46000.00"}},
+     "collections":{"amount":"23500.00","field_app":"18000.00","office":"5500.00",
+       "down_payment":{"amount":"5000.00","field_app":"0.00","office":"5000.00","payment_count":2},
+       "at_sale":{"amount":"0.00","field_app":"0.00","office":"0.00","payment_count":0},
+       "installment":{"amount":"18000.00","field_app":"18000.00","office":"0.00","payment_count":9},
+       "due":{"amount":"500.00","field_app":"0.00","office":"500.00","payment_count":1}}}]}]}}
+```
+
+Money is a string with two decimals, as elsewhere in this API. `payment_count` counts payments per kind and channel
+(a payment split over two invoices of different kinds counts in each). Branches and employees are ordered by id.
+
+**Files.** `app/Http/Controllers/Api/Field/FieldPerformanceController.php`,
+`app/Services/FieldApi/FieldPerformanceReport.php`, the route in `routes/field-api.php`,
+`tests/Feature/FieldApi/FieldPerformanceTest.php`.
+
 ## Changes
 
+- **2026-11-30, performance endpoint and payment attribution.** New `GET /performance` (above). Field collections
+  are now saved with `payments.source = field_app` and `payments.branch_id` (the invoice's branch); see
+  `docs/hr/payment-attribution.md` for the two new payment columns and the backfill command. No change to amounts,
+  allocations, postings or the existing endpoints' answers.
 - **2026-11-30, change webhooks.** New, off by default: see "Change webhooks" above. Adds the table
   `field_webhook_events`, `GET /changes`, the command `field-webhook:dispatch` (scheduled every minute) and the
   `.env` names `FIELD_WEBHOOK_ENABLED`, `FIELD_WEBHOOK_URL`, `FIELD_WEBHOOK_SECRET`, `FIELD_WEBHOOK_COALESCE_SECONDS`.
@@ -157,4 +219,4 @@ To switch off, set `FIELD_WEBHOOK_ENABLED=false` and run `php artisan config:cac
 php artisan test tests/Feature/FieldApi
 ```
 
-All 22 pass (`php artisan test tests/Feature/FieldApi`; 12 of them in `FieldWebhookTest`). The 2026-11-22 change touches only the three field API files above.
+All 25 pass (`php artisan test tests/Feature/FieldApi`; 12 of them in `FieldWebhookTest`, 3 in `FieldPerformanceTest`). The 2026-11-22 change touches only the three field API files above.

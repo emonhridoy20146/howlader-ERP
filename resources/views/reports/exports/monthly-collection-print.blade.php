@@ -775,4 +775,5 @@
 	</div>
 	@endif
 	@include('reports.partials.collector-subtotals', ['totals' => $summary['collector_totals'] ?? [], 'print' => true])
+	@include('reports.partials.collector-subtotals', ['totals' => $summary['employee_totals'] ?? [], 'print' => true, 'title' => 'By collecting employee', 'columnLabel' => 'Collected by (employee)'])
 @endsection

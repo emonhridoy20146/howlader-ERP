@@ -19,7 +19,33 @@ class Payment extends Model
 
     protected $fillable = [
         'payment_number', 'customer_id', 'payment_date', 'payment_method', 'payment_method_id', 'wallet_id', 'amount', 'direction', 'reference_no', 'notes', 'recorded_by', 'referrer_employee_id',
+        'branch_id', 'source',
     ];
+
+    /** Where a payment was keyed (payments.source). NULL on rows not yet backfilled. */
+    public const SOURCE_OFFICE = 'office';
+
+    public const SOURCE_FIELD_APP = 'field_app';
+
+    public const SOURCE_POS_POSTING = 'pos_posting';
+
+    public const SOURCE_INSTALLMENT_ADVANCE = 'installment_advance';
+
+    public const SOURCE_HISTORICAL = 'historical';
+
+    public const SOURCE_BACKFILL = 'backfill';
+
+    public const SOURCES = [
+        self::SOURCE_OFFICE,
+        self::SOURCE_FIELD_APP,
+        self::SOURCE_POS_POSTING,
+        self::SOURCE_INSTALLMENT_ADVANCE,
+        self::SOURCE_HISTORICAL,
+        self::SOURCE_BACKFILL,
+    ];
+
+    /** Notes prefix the field intake writes on every field-app payment. */
+    public const FIELD_APP_NOTE_PREFIX = '[field_app]';
 
     protected function casts(): array
     {
@@ -47,6 +73,12 @@ class Payment extends Model
     public function collector(): BelongsTo
     {
         return $this->belongsTo(User::class, 'recorded_by');
+    }
+
+    /** Branch (location) of the invoice the payment was allocated to; null on rows not yet backfilled. */
+    public function branch(): BelongsTo
+    {
+        return $this->belongsTo(Location::class, 'branch_id');
     }
 
     public function referrerEmployee(): BelongsTo
