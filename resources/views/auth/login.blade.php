@@ -13,6 +13,16 @@
         <p class="mt-2 text-sm text-slate-600">Use your assigned account credentials.</p>
     </div>
 
+    @php($signedOutMessage = $signedOutNotice ?? session('status'))
+    @if ($signedOutMessage && ! $errors->any())
+        <div role="status" class="mt-6 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-left text-sm text-amber-900">
+            <svg class="mt-0.5 h-4 w-4 shrink-0 text-amber-600" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
+            </svg>
+            <span>{{ $signedOutMessage }}</span>
+        </div>
+    @endif
+
     <form action="{{ route('login.attempt') }}" method="post" class="mt-8 space-y-5">
         @csrf
 

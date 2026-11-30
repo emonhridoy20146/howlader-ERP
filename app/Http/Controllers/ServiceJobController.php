@@ -41,7 +41,7 @@ class ServiceJobController extends Controller
         ];
 
         $jobs = ServiceJob::query()
-            ->with(['serialItem.product', 'branch', 'customer', 'assignee'])
+            ->with(['serialItem.product', 'salesInvoiceLine.product', 'branch', 'customer', 'assignee'])
             ->when($this->contextLocationId() !== null, fn ($query) => $query->where('branch_id', $this->contextLocationId()))
             ->when($filters['q'] !== '', function ($query) use ($filters): void {
                 $keyword = $filters['q'];
@@ -99,7 +99,9 @@ class ServiceJobController extends Controller
         $accessible = $request->user()->accessibleLocationIds();
 
         $data = $request->validate([
-            'serial_item_id' => ['required', 'integer', 'exists:serial_items,id'],
+            'serial_item_id' => ['nullable', 'integer', 'exists:serial_items,id', 'required_without:sales_invoice_line_id'],
+            'sales_invoice_line_id' => ['nullable', 'integer', 'exists:sales_invoice_lines,id'],
+            'lookup_key' => ['nullable', 'string', 'max:60'],
             'branch_id' => ['required', 'integer', Rule::in($accessible)],
             'customer_id' => ['nullable', 'integer', 'exists:customers,id'],
             'type' => ['required', 'in:warranty_repair,paid_repair,inspection'],
@@ -114,7 +116,12 @@ class ServiceJobController extends Controller
             'completed_date' => ['nullable', 'date'],
         ]);
 
-        $this->assertSerialEligibleForBranch((int) $data['serial_item_id'], (int) $data['branch_id']);
+        if (! empty($data['sales_invoice_line_id'])) {
+            $data = $this->resolveInvoiceLineComplaint($data, $request);
+        } else {
+            $this->assertSerialEligibleForBranch((int) $data['serial_item_id'], (int) $data['branch_id']);
+        }
+        unset($data['lookup_key']);
 
         $job = DB::transaction(function () use ($data): ServiceJob {
             return ServiceJob::create([
@@ -124,6 +131,10 @@ class ServiceJobController extends Controller
             ]);
         });
 
+        app(\App\Services\AuditLogger::class)->record('service_job.created', $job, null, [
+            'job_number' => $job->job_number, 'status' => $job->status, 'branch_id' => $job->branch_id, 'serial_item_id' => $job->serial_item_id, 'sales_invoice_line_id' => $job->sales_invoice_line_id,
+        ]);
+
         return redirect()->route('service-jobs.show', $job)->with('status', 'Service job created.');
     }
 
@@ -132,9 +143,17 @@ class ServiceJobController extends Controller
         $this->authorize('view', $service_job);
         $this->abortIfJobOutsideContext($service_job);
 
-        $service_job->load(['serialItem.product', 'branch', 'customer', 'assignee']);
+        $service_job->load(['serialItem.product', 'salesInvoiceLine.product', 'salesInvoiceLine.salesInvoice', 'branch', 'customer', 'assignee']);
 
-        return view('service-jobs.show', ['job' => $service_job]);
+        $statusHistory = \App\Models\AuditLog::query()
+            ->where('entity_type', ServiceJob::class)
+            ->where('entity_id', $service_job->id)
+            ->whereIn('action', ['service_job.created', 'service_job.status_changed'])
+            ->orderBy('created_at')
+            ->get();
+        $historyUsers = User::query()->whereIn('id', $statusHistory->pluck('actor_user_id')->filter()->unique())->get()->keyBy('id');
+
+        return view('service-jobs.show', ['job' => $service_job, 'statusHistory' => $statusHistory, 'historyUsers' => $historyUsers]);
     }
 
     public function edit(ServiceJob $service_job): View
@@ -142,7 +161,7 @@ class ServiceJobController extends Controller
         $this->authorize('update', $service_job);
         $this->abortIfJobOutsideContext($service_job);
 
-        $service_job->load(['serialItem.product', 'branch', 'customer', 'assignee']);
+        $service_job->load(['serialItem.product', 'salesInvoiceLine.product', 'salesInvoiceLine.salesInvoice', 'branch', 'customer', 'assignee']);
         $locations = $this->locationsForForms();
         $customers = Customer::query()->where('is_active', true)->orderBy('name')->get(['id', 'name', 'customer_code']);
         $assignees = User::query()->where('is_active', true)->orderBy('name')->get(['id', 'name', 'full_name']);
@@ -169,10 +188,18 @@ class ServiceJobController extends Controller
             'completed_date' => ['nullable', 'date'],
         ]);
 
+        $previousStatus = $service_job->status;
+
         $service_job->update([
             ...$data,
             'repair_cost' => $data['repair_cost'] ?? $service_job->repair_cost,
         ]);
+
+        if ($previousStatus !== $service_job->status) {
+            app(\App\Services\AuditLogger::class)->record('service_job.status_changed', $service_job, ['status' => $previousStatus], [
+                'job_number' => $service_job->job_number, 'status' => $service_job->status,
+            ]);
+        }
 
         return redirect()->route('service-jobs.show', $service_job)->with('status', 'Service job updated.');
     }
@@ -191,7 +218,15 @@ class ServiceJobController extends Controller
 
         $rows = SerialItem::query()
             ->with(['product:id,name,sku'])
-            ->where('current_location_id', $data['branch_id'])
+            // A complaint can be taken at any branch: a sold unit typed with its
+            // exact serial is found wherever it was sold.
+            ->where(function ($q) use ($data, $keyword): void {
+                $q->where('current_location_id', $data['branch_id'])
+                    ->orWhere(function ($exact) use ($keyword): void {
+                        $exact->where('status', 'sold')
+                            ->where(fn ($s) => $s->where('serial_number', $keyword)->orWhere('manufacturer_serial', $keyword));
+                    });
+            })
             ->whereIn('status', self::SERIAL_STATUSES_SERVICEABLE)
             ->where(function ($q) use ($like, $keyword): void {
                 $q->where('serial_number', 'like', $like)
@@ -258,13 +293,64 @@ class ServiceJobController extends Controller
         );
     }
 
+    /**
+     * Find the sale a complaint is about (customer name / phone / NID / invoice no.).
+     */
+    public function invoiceLookup(Request $request, \App\Services\ComplaintInvoiceLookup $lookup): JsonResponse
+    {
+        $this->authorize('create', ServiceJob::class);
+
+        $q = (string) $request->validate(['q' => ['required', 'string', 'max:100']])['q'];
+
+        return response()->json(['invoices' => $lookup->search($q, $request->user())]);
+    }
+
+    /**
+     * Complaint picked from an invoice line: the serial comes from that line,
+     * and another branch's invoice needs the exact search key.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function resolveInvoiceLineComplaint(array $data, Request $request): array
+    {
+        $line = \App\Models\SalesInvoiceLine::query()
+            ->with(['salesInvoice.customer', 'saleLineSerials'])
+            ->findOrFail((int) $data['sales_invoice_line_id']);
+        $invoice = $line->salesInvoice;
+
+        if (! $invoice || ! app(\App\Services\ComplaintInvoiceLookup::class)->mayUse($invoice, $request->user(), $data['lookup_key'] ?? null)) {
+            throw ValidationException::withMessages([
+                'sales_invoice_line_id' => 'Find another branch\'s sale by exact invoice number or the customer\'s full phone / NID.',
+            ]);
+        }
+
+        $lineSerialIds = $line->saleLineSerials->pluck('serial_item_id')->map(fn ($id) => (int) $id)->all();
+        if (! empty($data['serial_item_id'])) {
+            if (! in_array((int) $data['serial_item_id'], $lineSerialIds, true)) {
+                throw ValidationException::withMessages(['serial_item_id' => 'That unit is not part of the selected invoice line.']);
+            }
+        } elseif (count($lineSerialIds) === 1) {
+            $data['serial_item_id'] = $lineSerialIds[0];
+        } elseif (count($lineSerialIds) > 1) {
+            throw ValidationException::withMessages(['serial_item_id' => 'Pick which unit the customer brought.']);
+        } else {
+            $data['serial_item_id'] = null;
+        }
+
+        $data['customer_id'] = $data['customer_id'] ?? $invoice->customer_id;
+
+        return $data;
+    }
+
     private function assertSerialEligibleForBranch(int $serialItemId, int $branchId): void
     {
         $serial = SerialItem::query()->find($serialItemId);
         if (! $serial) {
             throw ValidationException::withMessages(['serial_item_id' => 'Invalid serial.']);
         }
-        if ((int) $serial->current_location_id !== $branchId) {
+        // Sold units belong to the customer, so a complaint may be logged at any branch.
+        if ((int) $serial->current_location_id !== $branchId && $serial->status !== 'sold') {
             throw ValidationException::withMessages(['serial_item_id' => 'That serial is not recorded at the selected branch.']);
         }
         if (! in_array($serial->status, self::SERIAL_STATUSES_SERVICEABLE, true)) {

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\AuditLogger;
 use App\Http\Controllers\Concerns\AppliesInventoryLocationContext;
 use App\Models\AppSetting;
 use App\Models\Brand;
@@ -127,7 +128,7 @@ class PurchaseOrderController extends Controller
         $products = Product::query()
             ->where('is_active', true)
             ->orderBy('name')
-            ->get(['id', 'sku', 'name', 'default_purchase_price', 'default_sale_price']);
+            ->get(['id', 'sku', 'name', 'default_purchase_price', 'default_sale_price', 'maximum_deductible']);
 
         return view('purchase-orders.create', [
             'suppliers' => Supplier::orderBy('name')->get(),
@@ -140,10 +141,14 @@ class PurchaseOrderController extends Controller
                 'label' => $product->sku.' - '.$product->name,
                 'search' => strtolower($product->sku.' '.$product->name),
                 'default_purchase_price' => (float) $product->default_purchase_price,
+                'default_sale_price' => (float) $product->default_sale_price,
+                'maximum_deductible' => $product->maximum_deductible !== null ? (float) $product->maximum_deductible : null,
             ])->values()->all(),
             'brands' => Brand::query()->orderBy('name')->get(['id', 'name']),
             'categories' => Category::query()->orderBy('name')->get(['id', 'name']),
             'costWallets' => $this->costWalletsGlobalQuery()->get(['id', 'code', 'name']),
+            'canEditSalePrice' => (bool) auth()->user()?->can('update', new Product),
+            'globalMaxDiscount' => $this->globalMaxDiscount(),
         ]);
     }
 
@@ -155,6 +160,7 @@ class PurchaseOrderController extends Controller
             'lines.product',
             'payments.creator',
             'payments.wallet',
+            'shortfalls.product',
             'changeLogs' => fn ($q) => $q->with('user')->limit(200),
         ]);
 
@@ -262,7 +268,21 @@ class PurchaseOrderController extends Controller
             'suppliers' => Supplier::orderBy('name')->get(),
             'locations' => Location::where('is_active', true)->warehouses()->orderBy('name')->get(),
             'products' => Product::where('is_active', true)->orderBy('name')->get(),
+            'canEditSalePrice' => (bool) auth()->user()?->can('update', new Product),
+            'globalMaxDiscount' => $this->globalMaxDiscount(),
+            'brands' => Brand::query()->orderBy('name')->get(['id', 'name']),
+            'categories' => Category::query()->orderBy('name')->get(['id', 'name']),
         ]);
+    }
+
+    /**
+     * Same fallback the sales invoice uses when a product has no own limit.
+     */
+    private function globalMaxDiscount(): ?float
+    {
+        $raw = \App\Models\AppSetting::query()->where('key', 'global_maximum_deductible')->value('value');
+
+        return ($raw !== null && trim((string) $raw) !== '') ? round((float) $raw, 2) : null;
     }
 
     public function store(Request $request): RedirectResponse
@@ -284,10 +304,12 @@ class PurchaseOrderController extends Controller
             'lines.*.product_id' => ['required', 'exists:products,id'],
             'lines.*.qty_ordered' => ['required', 'integer', 'min:1'],
             'lines.*.unit_cost' => ['nullable', 'numeric', 'min:0'],
+            'lines.*.sale_price' => ['nullable', 'numeric', 'min:0', 'max:99999999'],
         ]);
 
         $branchId = (int) $data['destination_location_id'];
         $this->validateAdditionalCostWalletRows($data['additional_costs'] ?? [], $branchId);
+        $canEditSalePrice = (bool) $request->user()?->can('update', new Product);
 
         $poNumber = $this->documentNumbers->next(
             DocumentNumberGenerator::TYPE_PURCHASE_ORDER,
@@ -297,7 +319,7 @@ class PurchaseOrderController extends Controller
             5,
         );
 
-        DB::transaction(function () use ($data, $poNumber, $branchId): void {
+        DB::transaction(function () use ($data, $poNumber, $branchId, $canEditSalePrice): void {
             $purchaseOrder = PurchaseOrder::create([
                 'po_number' => $poNumber,
                 'supplier_id' => $data['supplier_id'],
@@ -356,9 +378,69 @@ class PurchaseOrderController extends Controller
                 ...$totals,
                 'additional_costs' => $additionalCosts,
             ]);
+
+            if ($canEditSalePrice) {
+                $this->applyLinePricesToProducts($data['lines'], $products);
+            }
         });
 
         return redirect()->route('purchase-orders.index')->with('status', 'Purchase order created.');
+    }
+
+    /**
+     * Unit cost and sale price typed on PO lines become the product's
+     * default purchase / sale price. The Product model audits each change.
+     *
+     * @param  array<int, array<string, mixed>>  $lines
+     */
+    private function applyLinePricesToProducts(array $lines, \Illuminate\Support\Collection $products): void
+    {
+        $fields = ['unit_cost' => 'default_purchase_price', 'sale_price' => 'default_sale_price'];
+        $changes = [];
+        foreach ($lines as $line) {
+            foreach ($fields as $input => $column) {
+                $raw = $line[$input] ?? null;
+                if ($raw === null || $raw === '') {
+                    continue;
+                }
+                $changes[(int) $line['product_id']][$column] = round((float) $raw, 2);
+            }
+        }
+
+        foreach ($changes as $productId => $prices) {
+            $product = $products->get($productId);
+            if (! $product) {
+                continue;
+            }
+            $dirty = array_filter($prices, fn (float $price, string $column) => round((float) $product->{$column}, 2) !== $price, ARRAY_FILTER_USE_BOTH);
+            if ($dirty !== []) {
+                $product->update($dirty);
+            }
+        }
+    }
+
+    /**
+     * On edit, a line's unit cost reaches the product only when the user
+     * changed it (or the line is new). An untouched old draft must not pull
+     * the product's purchase price back to an outdated cost.
+     *
+     * @param  array<int, array<string, mixed>>  $lines
+     * @return array<int, array<string, mixed>>
+     */
+    private function linesWithEditedPrices(array $lines, \Illuminate\Support\Collection $existingLines): array
+    {
+        return array_map(function (array $line) use ($existingLines): array {
+            $existing = $existingLines->get($this->nullableInt($line['id'] ?? null));
+            $raw = $line['unit_cost'] ?? null;
+            if ($existing
+                && (int) $existing->product_id === (int) $line['product_id']
+                && $raw !== null && $raw !== ''
+                && round((float) $raw, 2) === round((float) $existing->unit_cost, 2)) {
+                unset($line['unit_cost']);
+            }
+
+            return $line;
+        }, $lines);
     }
 
     public function update(Request $request, PurchaseOrder $purchaseOrder): RedirectResponse
@@ -388,9 +470,11 @@ class PurchaseOrderController extends Controller
             'lines.*.product_id' => ['required', 'exists:products,id'],
             'lines.*.qty_ordered' => ['required', 'integer', 'min:1'],
             'lines.*.unit_cost' => ['nullable', 'numeric', 'min:0'],
+            'lines.*.sale_price' => ['nullable', 'numeric', 'min:0', 'max:99999999'],
         ]);
 
         $existingLines = $purchaseOrder->lines()->get()->keyBy('id');
+        $canEditSalePrice = (bool) $request->user()?->can('update', new Product);
 
         $submittedIds = [];
         foreach ($data['lines'] as $index => $line) {
@@ -454,8 +538,12 @@ class PurchaseOrderController extends Controller
             $purchaseOrder->fresh(['supplier', 'destinationLocation', 'lines.product']),
         );
 
-        DB::transaction(function () use ($data, $purchaseOrder, $products, $submittedIds): void {
+        DB::transaction(function () use ($data, $purchaseOrder, $products, $submittedIds, $existingLines, $canEditSalePrice): void {
             $purchaseOrder->refresh();
+
+            if ($canEditSalePrice) {
+                $this->applyLinePricesToProducts($this->linesWithEditedPrices($data['lines'], $existingLines), $products);
+            }
 
             $purchaseOrder->update([
                 'supplier_id' => $data['supplier_id'],
@@ -542,6 +630,14 @@ class PurchaseOrderController extends Controller
     {
         $this->authorize('delete', $purchaseOrder);
 
+        // Approved (or later) purchase orders are part of the books: they are
+        // cancelled, never deleted, not even by an admin.
+        if ($purchaseOrder->status !== 'draft') {
+            return redirect()
+                ->route('purchase-orders.show', $purchaseOrder)
+                ->with('status', 'Only draft purchase orders can be deleted. Cancel an approved purchase order instead.');
+        }
+
         try {
             DB::transaction(function () use ($purchaseOrder): void {
                 $purchaseOrder = PurchaseOrder::query()
@@ -576,6 +672,74 @@ class PurchaseOrderController extends Controller
         return redirect()->route('purchase-orders.index')->with('status', 'Purchase order deleted.');
     }
 
+    /**
+     * Admin only: cancel an approved purchase order that has no receipt,
+     * payment or landed cost yet.
+     */
+    public function cancel(PurchaseOrder $purchaseOrder, AuditLogger $audit): RedirectResponse
+    {
+        abort_unless(auth()->user()?->isAdmin(), 403);
+
+        $result = DB::transaction(function () use ($purchaseOrder): string {
+            $po = PurchaseOrder::query()->lockForUpdate()->findOrFail($purchaseOrder->id);
+
+            if ($po->status !== 'approved') {
+                return 'Only approved purchase orders with nothing received can be cancelled.';
+            }
+            if (GoodsReceipt::query()->where('purchase_order_id', $po->id)->exists()) {
+                return 'This purchase order has goods receipts. Remove them before cancelling.';
+            }
+            if ($po->payments()->exists() || $po->costPostings()->exists()) {
+                return 'This purchase order has payments or additional costs. Remove them before cancelling.';
+            }
+
+            $po->update(['status' => 'cancelled']);
+
+            return 'ok';
+        });
+
+        if ($result !== 'ok') {
+            return back()->with('status', $result);
+        }
+
+        $audit->record('purchase_order.cancelled', $purchaseOrder, ['status' => 'approved'], ['status' => 'cancelled', 'po_number' => $purchaseOrder->po_number]);
+
+        return back()->with('status', 'Purchase order cancelled.');
+    }
+
+    /**
+     * Admin only: supplier delivered less than ordered and nothing more is coming.
+     */
+    public function closeShort(Request $request, PurchaseOrder $purchaseOrder, \App\Services\PurchaseOrderShortCloseService $service): RedirectResponse
+    {
+        abort_unless($request->user()?->isAdmin(), 403);
+
+        $data = $request->validate(['note' => ['nullable', 'string', 'max:1000']]);
+
+        try {
+            $service->close($purchaseOrder, $data['note'] ?? null, (int) $request->user()->id);
+        } catch (\App\Exceptions\InvalidStateException $e) {
+            return back()->with('status', $e->getMessage());
+        }
+
+        return back()->with('status', 'Purchase order closed short. The bill now covers only received items; the rest is recorded as a supplier claim.');
+    }
+
+    public function updateShortfall(Request $request, PurchaseOrder $purchaseOrder, \App\Models\PurchaseOrderShortfall $shortfall, \App\Services\PurchaseOrderShortCloseService $service): RedirectResponse
+    {
+        abort_unless($request->user()?->isAdmin(), 403);
+        abort_unless((int) $shortfall->purchase_order_id === (int) $purchaseOrder->id, 404);
+
+        $data = $request->validate([
+            'claim_status' => ['required', 'in:open,settled,waived'],
+            'settled_note' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $service->settleClaim($shortfall, $data['claim_status'], $data['settled_note'] ?? null, (int) $request->user()->id);
+
+        return back()->with('status', 'Supplier claim updated.');
+    }
+
     public function approve(PurchaseOrder $purchaseOrder): RedirectResponse
     {
         if ($purchaseOrder->status !== 'draft') {
@@ -594,6 +758,8 @@ class PurchaseOrderController extends Controller
             $purchaseOrder->fresh(),
             auth()->id() ? (int) auth()->id() : null,
         );
+
+        app(\App\Services\AuditLogger::class)->record('purchase_order.approved', $purchaseOrder, ['status' => 'draft'], ['status' => 'approved', 'po_number' => $purchaseOrder->po_number, 'total' => (float) $purchaseOrder->total_amount]);
 
         return back()->with('status', 'Purchase order approved.');
     }

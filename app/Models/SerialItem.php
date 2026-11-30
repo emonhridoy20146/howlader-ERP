@@ -69,4 +69,9 @@ class SerialItem extends Model
             'under_service',
         ];
     }
+
+    public function currentLocation(): BelongsTo
+    {
+        return $this->belongsTo(Location::class, 'current_location_id');
+    }
 }

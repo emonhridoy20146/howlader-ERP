@@ -181,7 +181,7 @@
 						<td class="num">{{ number_format($row->reserved_qty) }}</td>
 						<td class="num">{{ number_format($row->available_qty) }}</td>
 						<td class="num">{{ number_format($row->total_stock_value, 2) }}</td>
-						<td class="num">{{ number_format($row->value_at_cost, 2) }}</td>
+						<td class="num">{{ (auth()->user()?->can('view-product-purchase-price') ? number_format($row->value_at_cost, 2) : '—') }}</td>
 					</tr>
 				@endforeach
 				<tr class="cat-subtotal">
@@ -190,7 +190,7 @@
 					<td class="num">{{ number_format($categoryReserved) }}</td>
 					<td class="num">{{ number_format($categoryAvailable) }}</td>
 					<td class="num">{{ number_format($categoryStockValue, 2) }}</td>
-					<td class="num">{{ number_format($categoryCostValue, 2) }}</td>
+					<td class="num">{{ (auth()->user()?->can('view-product-purchase-price') ? number_format($categoryCostValue, 2) : '—') }}</td>
 				</tr>
 			@endforeach
 		</tbody>
@@ -209,7 +209,7 @@
 			</tr>
 			<tr>
 				<td>Value at cost (on hand × default purchase price)</td>
-				<td class="num">{{ number_format($totalCostValue, 2) }}</td>
+				<td class="num">{{ (auth()->user()?->can('view-product-purchase-price') ? number_format($totalCostValue, 2) : '—') }}</td>
 			</tr>
 		</tbody>
 	</table>

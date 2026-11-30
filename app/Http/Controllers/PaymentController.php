@@ -102,6 +102,38 @@ class PaymentController extends Controller
             ->with('status', 'Payment removed from invoice.');
     }
 
+    /**
+     * Correct a mistyped payment amount (cash and credit invoices only).
+     */
+    public function updateAmount(
+        Request $request,
+        SalesInvoice $invoice,
+        Payment $payment,
+        PaymentService $paymentService,
+    ): RedirectResponse {
+        Gate::authorize('update-payment-method');
+
+        $data = $request->validate([
+            'amount' => ['required', 'numeric', 'min:0.01'],
+        ]);
+
+        try {
+            $paymentService->changePaymentAmount(
+                $invoice,
+                $payment,
+                (float) $data['amount'],
+                (int) $request->user()->id,
+                Gate::allows('collect-flexible-payment'),
+            );
+        } catch (InvalidStateException $e) {
+            return back()->withErrors(['payment' => $e->getMessage()]);
+        } catch (\Throwable $e) {
+            return back()->withErrors(['payment' => $e->getMessage() !== '' ? $e->getMessage() : 'Unable to change payment amount.']);
+        }
+
+        return back()->with('status', 'Payment amount updated.');
+    }
+
     public function updatePaymentMethod(
         Request $request,
         SalesInvoice $invoice,

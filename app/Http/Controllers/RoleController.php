@@ -75,6 +75,7 @@ class RoleController extends Controller
     public function update(Request $request, Role $role): RedirectResponse
     {
         $data = $this->validated($request, $role);
+        $permissionsBefore = $role->permissions()->pluck('slug')->sort()->values()->all();
 
         $role->update([
             'name' => $data['name'],
@@ -83,6 +84,12 @@ class RoleController extends Controller
 
         if ($this->canAssignPermissions()) {
             $role->permissions()->sync($this->permissionIds($data));
+            $permissionsAfter = $role->permissions()->pluck('slug')->sort()->values()->all();
+            $added = array_values(array_diff($permissionsAfter, $permissionsBefore));
+            $removed = array_values(array_diff($permissionsBefore, $permissionsAfter));
+            if ($added !== [] || $removed !== []) {
+                app(\App\Services\AuditLogger::class)->record('role.permissions_changed', $role, ['removed' => $removed], ['role' => $role->slug, 'added' => $added]);
+            }
         }
 
         return redirect()->route('roles.index')->with('status', 'Role updated.');

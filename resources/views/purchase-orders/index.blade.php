@@ -162,7 +162,7 @@
 										@endif
 									@endcan
 									@can('delete', $po)
-										@if ($po->status !== 'cancelled')
+										@if ($po->status === 'draft')
 										<form action="{{ route('purchase-orders.destroy', $po) }}" method="post" data-confirm="Delete this purchase order? This will also remove linked receipts and payment journal entries.">
 											@csrf
 											@method('DELETE')
@@ -170,7 +170,7 @@
 										</form>
 										@endif
 									@endcan
-									@if($po->status === 'draft')
+									@if($po->status === 'draft' && auth()->user()?->can('approve', \App\Models\PurchaseOrder::class))
 										<form action="{{ route('purchase-orders.approve', $po) }}" method="post" data-confirm="Approve this purchase order?">
 											@csrf
 											<button type="submit" class="index-actions-menu-item">Approve</button>

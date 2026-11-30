@@ -25,14 +25,7 @@
                 </svg>
             </button>
             <p class="text-sm font-semibold">{{ config('app.name') }}</p>
-            <form action="{{ route('logout') }}" method="post">
-                @csrf
-                <button type="submit" title="Logout" class="rounded-full p-1.5 text-rose-500 hover:bg-rose-50 transition focus:outline-none focus:ring-2 focus:ring-rose-200">
-                    <svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9" />
-                    </svg>
-                </button>
-            </form>
+            <x-logout-menu compact />
         </div>
     </div>
 
@@ -144,7 +137,7 @@
                             <div class="border-b border-slate-100 py-2 last:border-b-0">
                                 <p class="px-3 pb-1 text-xs font-semibold uppercase tracking-[0.15em] text-slate-500" x-text="group.label"></p>
                                 <template x-for="(item, idx) in group.items" :key="group.label + '-' + idx + '-' + item.title">
-                                    <div>
+                                    <div class="border-b border-slate-100 last:border-b-0">
                                         <template x-if="group.label === 'Products'">
                                             <a :href="item.url" class="flex items-stretch text-sm hover:bg-slate-50" @click="close()">
                                                 <div class="flex min-w-0 flex-1 flex-col justify-center px-3 py-2">
@@ -173,7 +166,31 @@
                                             >
                                                 <span class="font-medium text-slate-900" x-text="item.title"></span>
                                                 <span class="mt-0.5 block text-xs text-slate-500" x-show="item.subtitle" x-text="item.subtitle"></span>
+                                                <template x-if="item.invoice">
+                                                    <span class="mt-1 block text-xs">
+                                                        <span class="flex flex-wrap items-center gap-1.5">
+                                                            <span class="rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide" :class="{ 'bg-slate-100 text-slate-700': item.invoice.type !== 'credit' && item.invoice.type !== 'installment', 'bg-amber-100 text-amber-800': item.invoice.type === 'credit', 'bg-indigo-100 text-indigo-800': item.invoice.type === 'installment' }" x-text="item.invoice.type_label"></span>
+                                                            <span class="text-slate-600" x-show="item.invoice.products" x-text="item.invoice.products"></span>
+                                                        </span>
+                                                        <span class="mt-0.5 block font-medium" :class="{ 'text-emerald-700': item.invoice.state === 'paid', 'text-rose-700': item.invoice.state === 'overdue', 'text-amber-700': item.invoice.state === 'due', 'text-slate-500': item.invoice.state === 'returned' }" x-text="item.invoice.amounts"></span>
+                                                    </span>
+                                                </template>
                                             </a>
+                                        </template>
+                                        <template x-if="item.invoices && item.invoices.length">
+                                            <div class="mx-3 mb-2 space-y-1 border-l-2 border-slate-200 pl-2">
+                                                <template x-for="inv in item.invoices" :key="inv.url">
+                                                    <a :href="inv.url" class="block rounded px-1.5 py-1 text-xs hover:bg-slate-50" @click="close()">
+                                                        <span class="flex flex-wrap items-center gap-1.5">
+                                                            <span class="rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide" :class="{ 'bg-slate-100 text-slate-700': inv.type !== 'credit' && inv.type !== 'installment', 'bg-amber-100 text-amber-800': inv.type === 'credit', 'bg-indigo-100 text-indigo-800': inv.type === 'installment' }" x-text="inv.type_label"></span>
+                                                            <span class="font-medium text-slate-800" x-text="inv.number"></span>
+                                                            <span class="text-slate-500" x-show="inv.products" x-text="'· ' + inv.products"></span>
+                                                        </span>
+                                                        <span class="mt-0.5 block font-medium" :class="{ 'text-emerald-700': inv.state === 'paid', 'text-rose-700': inv.state === 'overdue', 'text-amber-700': inv.state === 'due', 'text-slate-500': inv.state === 'returned' }" x-text="inv.amounts"></span>
+                                                    </a>
+                                                </template>
+                                                <a x-show="item.moreInvoices > 0" :href="item.url" class="block px-1.5 text-[11px] font-medium text-indigo-700 hover:underline" @click="close()" x-text="'+' + item.moreInvoices + ' more invoice' + (item.moreInvoices > 1 ? 's' : '')"></a>
+                                            </div>
                                         </template>
                                         <template x-for="(action, ai) in (item.actions || [])" :key="'a' + ai">
                                             <a :href="action.url" class="flex items-center gap-2 px-3 pb-2 text-xs font-medium text-indigo-700 hover:underline" @click="close()">
@@ -205,14 +222,7 @@
                             <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 5.25a3 3 0 013 3m3 0a6 6 0 01-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1121.75 8.25z" />
                         </svg>
                     </a>
-                    <form action="{{ route('logout') }}" method="post" class="hidden sm:block">
-                        @csrf
-                        <button type="submit" title="Logout" class="rounded-full p-2 text-rose-400 hover:bg-rose-50 hover:text-rose-600 transition focus:outline-none focus:ring-2 focus:ring-rose-200">
-                            <svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
-                                <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9" />
-                            </svg>
-                        </button>
-                    </form>
+                    <x-logout-menu class="hidden sm:block" />
                 </div>
             </div>
         </div>

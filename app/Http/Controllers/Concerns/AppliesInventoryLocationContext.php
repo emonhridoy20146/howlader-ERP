@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Concerns;
 
+use App\Support\BranchAccess;
 use App\Support\InventoryLocationContext;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -10,8 +11,19 @@ trait AppliesInventoryLocationContext
     protected function accessibleLocationIds(): array
     {
         $user = auth()->user();
+        if (! $user) {
+            return [];
+        }
 
-        return $user ? $user->accessibleLocationIds() : [];
+        $ids = $user->accessibleLocationIds();
+
+        // A user with no assigned branch must not fall through to "every branch":
+        // the impossible id 0 keeps every whereIn() and Rule::in() closed.
+        if ($ids === [] && ! BranchAccess::seesAllBranches($user)) {
+            return [0];
+        }
+
+        return $ids;
     }
 
     protected function contextLocationId(): ?int

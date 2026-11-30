@@ -108,7 +108,12 @@
     <div class="rounded-xl border border-slate-200">
         <div class="flex items-center justify-between border-b border-slate-200 px-3 py-2">
             <h2 class="text-sm font-semibold">Product Rows</h2>
-            <button type="button" id="add-line" class="rounded-lg border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50">Add Row</button>
+            <div class="flex flex-wrap gap-2">
+                @can('create', \App\Models\Product::class)
+                    <button type="button" id="open-quick-product" class="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-sm font-medium text-indigo-800 hover:bg-indigo-100">New product</button>
+                @endcan
+                <button type="button" id="add-line" class="rounded-lg border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50">Add Row</button>
+            </div>
         </div>
         <div id="po-lines" class="space-y-3 p-3"></div>
     </div>
@@ -155,8 +160,8 @@
 </form>
 
 <template id="po-line-template">
-    <div class="grid gap-3 rounded-lg border border-slate-200 p-3 md:grid-cols-12" data-line-row>
-        <div class="md:col-span-5">
+    <div class="grid gap-3 rounded-lg border border-slate-200 p-3 md:grid-cols-12 xl:grid-cols-[minmax(0,3fr)_minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1.5fr)_minmax(0,1.7fr)_minmax(0,1.6fr)_auto]" data-line-row>
+        <div class="md:col-span-6 xl:col-span-1">
             <input type="hidden" value="" data-key="id" data-line-id-input>
             <label class="text-xs font-medium uppercase tracking-wide text-slate-500">Product</label>
             <div class="relative mt-1" data-product-picker>
@@ -165,29 +170,75 @@
                 <select class="sr-only" data-key="product_id" data-product-select required tabindex="-1">
                     <option value="">Select product</option>
                     @foreach ($products as $product)
-                        <option value="{{ $product->id }}" data-default-cost="{{ $product->default_purchase_price }}" data-search="{{ e(Str::lower($product->sku . ' ' . $product->name)) }}">{{ $product->sku }} - {{ $product->name }}</option>
+                        <option value="{{ $product->id }}" data-default-cost="{{ $product->default_purchase_price }}" data-sale-price="{{ $product->default_sale_price }}" data-max-discount="{{ $product->maximum_deductible }}" data-search="{{ e(Str::lower($product->sku . ' ' . $product->name)) }}">{{ $product->sku }} - {{ $product->name }}</option>
                     @endforeach
                 </select>
             </div>
             <div class="mt-1 hidden text-xs text-amber-800" data-received-hint></div>
         </div>
-        <div class="md:col-span-2">
+        <div class="md:col-span-2 xl:col-span-1">
             <label class="text-xs font-medium uppercase tracking-wide text-slate-500">Qty</label>
             <input type="number" min="1" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" data-key="qty_ordered" required>
         </div>
-        <div class="md:col-span-2">
-            <label class="text-xs font-medium uppercase tracking-wide text-slate-500">Unit Cost (optional)</label>
-            <input type="number" step="0.01" min="0" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" data-key="unit_cost" placeholder="Auto from product">
+        <div class="md:col-span-2 xl:col-span-1">
+            <label class="text-xs font-medium uppercase tracking-wide text-slate-500">Unit Cost</label>
+            <input type="number" step="0.01" min="0" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" data-key="unit_cost" placeholder="Auto from product"@if ($canEditSalePrice) title="Changing the cost here also updates this product's purchase price when you save."@endif>
+            <div class="mt-1 hidden text-xs text-sky-800" data-price-hint>
+                Current product price: <span class="font-semibold" data-price-hint-value></span>
+                <button type="button" class="ml-1 font-semibold text-indigo-700 underline hover:text-indigo-900" data-use-current-price>Use current price</button>
+            </div>
         </div>
-        <div class="md:col-span-2">
+        <div class="md:col-span-2 xl:col-span-1">
+            <label class="text-xs font-medium uppercase tracking-wide text-slate-500">Sale Price</label>
+            @if ($canEditSalePrice)
+                <input type="number" step="0.01" min="0" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" data-key="sale_price" data-sale-price-input placeholder="From product" title="Saving the PO also updates this product's sale price.">
+            @else
+                <div class="mt-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-800" data-sale-price-text title="You don't have permission to change product prices.">—</div>
+            @endif
+            <p class="mt-1 hidden text-xs font-medium text-orange-600" data-line-max-discount></p>
+        </div>
+        <div class="md:col-span-3 xl:col-span-1">
+            <label class="text-xs font-medium uppercase tracking-wide text-slate-500">Profit</label>
+            <div class="mt-1 whitespace-nowrap rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-semibold" data-line-margin-value>—</div>
+            <p class="mt-1 hidden whitespace-nowrap text-xs font-medium text-blue-700" data-line-markup-margin></p>
+        </div>
+        <div class="md:col-span-2 xl:col-span-1">
             <label class="text-xs font-medium uppercase tracking-wide text-slate-500">Line Total</label>
-            <div class="mt-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-800" data-line-total>Tk 0.00</div>
+            <div class="mt-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-semibold text-slate-800" data-line-total>Tk 0.00</div>
         </div>
-        <div class="md:col-span-1 md:flex md:items-end">
+        <div class="md:col-span-1 md:flex md:items-end xl:col-span-1">
             <button type="button" class="w-full rounded-lg border border-rose-300 px-3 py-2 text-sm text-rose-700 hover:bg-rose-50" data-remove-line>Remove</button>
         </div>
     </div>
 </template>
+
+@can('create', \App\Models\Product::class)
+<div id="quick-product-modal" class="fixed inset-0 z-50 hidden" aria-hidden="true">
+    <div class="absolute inset-0 bg-slate-900/40" data-close-quick-product></div>
+    <div class="relative mx-auto mt-6 flex max-h-[calc(100vh-3rem)] w-full max-w-2xl flex-col rounded-2xl bg-white shadow-2xl ring-1 ring-slate-200" role="dialog" aria-modal="true" aria-labelledby="quick-product-title">
+        <div class="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+            <h2 id="quick-product-title" class="text-lg font-semibold text-slate-900">New Product</h2>
+            <button type="button" class="text-sm text-slate-600 hover:text-slate-900" data-close-quick-product>Close</button>
+        </div>
+        {{-- Same fields, order and design as the Products page drawer (products._form). --}}
+        <form id="quick-product-form" enctype="multipart/form-data" class="flex min-h-0 flex-1 flex-col">
+            <div class="min-h-0 flex-1 overflow-y-auto p-6">
+                <div id="quick-product-errors" class="mb-4 hidden rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700"></div>
+                <div id="quick-product-fields" class="space-y-4">
+                    @include('purchase-orders._quick_product_form', ['product' => new \App\Models\Product, 'brands' => $brands, 'categories' => $categories])
+                </div>
+            </div>
+            <div class="flex items-center justify-between gap-3 border-t border-slate-200 px-6 py-4">
+                <p class="text-xs text-slate-500">Creates the product and adds a new PO line with it selected.</p>
+                <div class="flex shrink-0 gap-2">
+                    <button type="button" class="rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700 hover:bg-slate-50" data-close-quick-product>Cancel</button>
+                    <button type="submit" id="quick-product-submit" class="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800">Save &amp; add row</button>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
+@endcan
 
 <script>
 (() => {
@@ -204,6 +255,7 @@
     const discountInput = document.getElementById('po-discount');
     const taxInput = document.getElementById('po-tax');
     const frozenAdditionalCosts = @json($editFrozenAdditionalCosts);
+    const globalMaxDiscount = @json($globalMaxDiscount);
 
     function formatNumber(value) {
         return Number.isInteger(value) ? String(value) : value.toFixed(2);
@@ -211,6 +263,76 @@
 
     function formatCurrency(value) {
         return `Tk ${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    }
+
+    function lineSalePrice(row, selectedOption) {
+        const input = row.querySelector('[data-sale-price-input]');
+        if (input) {
+            const typed = Number.parseFloat(input.value || '');
+            return Number.isFinite(typed) ? typed : null;
+        }
+        const fromProduct = Number.parseFloat(selectedOption?.dataset.salePrice || '');
+        return selectedOption?.value && Number.isFinite(fromProduct) ? fromProduct : null;
+    }
+
+    function maxDiscountPct(selectedOption) {
+        const own = selectedOption?.dataset.maxDiscount;
+        const raw = own !== undefined && own !== '' ? own : globalMaxDiscount;
+        const n = Number.parseFloat(raw ?? '');
+        return Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : null;
+    }
+
+    function refreshMaxDiscount(row, selectedOption, salePrice) {
+        const el = row.querySelector('[data-line-max-discount]');
+        if (!el) {
+            return;
+        }
+        const pct = selectedOption?.value ? maxDiscountPct(selectedOption) : null;
+        if (pct === null) {
+            el.classList.add('hidden');
+            el.textContent = '';
+            return;
+        }
+        const amount = salePrice !== null ? `<span class="block">Up to ${formatCurrency(Math.round(salePrice * pct) / 100)}</span>` : '';
+        el.innerHTML = `<span class="block">Max discount: <span class="font-bold">${Number.isInteger(pct) ? pct : pct.toFixed(2)}%</span></span>${amount}`;
+        el.classList.remove('hidden');
+    }
+
+    function refreshLineMargin(row, selectedOption, unitCost) {
+        const marginEl = row.querySelector('[data-line-margin-value]');
+        const ratiosEl = row.querySelector('[data-line-markup-margin]');
+        const saleText = row.querySelector('[data-sale-price-text]');
+        const salePrice = lineSalePrice(row, selectedOption);
+        refreshMaxDiscount(row, selectedOption, salePrice);
+        if (saleText) {
+            saleText.textContent = salePrice === null ? '—' : formatCurrency(salePrice);
+        }
+        if (!marginEl) {
+            return;
+        }
+        marginEl.classList.remove('text-emerald-700', 'text-rose-700');
+        if (!selectedOption?.value || salePrice === null) {
+            marginEl.textContent = '—';
+            ratiosEl?.classList.add('hidden');
+            return;
+        }
+        const profit = Math.round((salePrice - unitCost) * 100) / 100;
+        marginEl.textContent = `${profit < 0 ? '-' : ''}${formatCurrency(Math.abs(profit))}`;
+        // Same two ratios as the Products drawer: markup on cost, margin on sale.
+        if (ratiosEl) {
+            const fmt = (v) => `${v.toFixed(1)}%`;
+            const markup = unitCost > 0 ? fmt((profit / unitCost) * 100) : '—';
+            const margin = salePrice > 0 ? fmt((profit / salePrice) * 100) : '—';
+            ratiosEl.innerHTML = `Markup <span class="font-bold">${markup}</span> · Margin <span class="font-bold">${margin}</span>`;
+            ratiosEl.classList.toggle('text-blue-700', profit >= 0);
+            ratiosEl.classList.toggle('text-rose-600', profit < 0);
+            ratiosEl.classList.remove('hidden');
+        }
+        if (profit > 0) {
+            marginEl.classList.add('text-emerald-700');
+        } else if (profit < 0) {
+            marginEl.classList.add('text-rose-700');
+        }
     }
 
     function refreshSummary() {
@@ -229,6 +351,7 @@
             if (lineTotalEl) {
                 lineTotalEl.textContent = formatCurrency(Math.round(Math.max(0, lineTotal) * 100) / 100);
             }
+            refreshLineMargin(row, selectedOption, unitCost);
 
             totalQty += qty;
             subtotal += lineTotal;
@@ -267,7 +390,8 @@
             return;
         }
 
-        const products = [...productSelect.options]
+        // Read live: the New product modal can add options after this row was wired.
+        const currentProducts = () => [...productSelect.options]
             .filter((option) => option.value !== '')
             .map((option) => ({
                 value: option.value,
@@ -284,7 +408,7 @@
 
         function renderResults(keyword) {
             const normalizedKeyword = keyword.trim().toLowerCase();
-            const filtered = products
+            const filtered = currentProducts()
                 .filter((product) => normalizedKeyword === '' || product.search.includes(normalizedKeyword))
                 .slice(0, 40);
 
@@ -320,7 +444,7 @@
             }
             productSelect.value = value;
             syncInputWithSelection();
-            productSelect.dispatchEvent(new Event('change'));
+            productSelect.dispatchEvent(new Event('change', { bubbles: true }));
             closeResults();
         }
 
@@ -391,14 +515,67 @@
         const productSelect = row.querySelector('[data-key="product_id"]');
         const unitCostInput = row.querySelector('[data-key="unit_cost"]');
 
-        productSelect.addEventListener('change', () => {
-            if (unitCostInput.value) {
+        const priceHint = row.querySelector('[data-price-hint]');
+        const priceHintValue = row.querySelector('[data-price-hint-value]');
+        let receivedQty = 0;
+        // Price that was filled in automatically from the product, so switching
+        // product replaces it instead of keeping the old product's price.
+        let autoFilledCost = null;
+
+        const currentProductCost = () => {
+            const selected = productSelect.options[productSelect.selectedIndex];
+            return selected && selected.dataset.defaultCost !== undefined && selected.value
+                ? Number(selected.dataset.defaultCost)
+                : null;
+        };
+
+        const refreshPriceHint = () => {
+            const current = currentProductCost();
+            const entered = unitCostInput.value === '' ? null : Number(unitCostInput.value);
+            const differs = current !== null && entered !== null && Math.abs(current - entered) > 0.004;
+            // Received lines are already in stock at the old cost: no switch offered.
+            if (!differs || receivedQty > 0) {
+                priceHint.classList.add('hidden');
                 return;
             }
-            const selected = productSelect.options[productSelect.selectedIndex];
-            if (selected && selected.dataset.defaultCost) {
-                unitCostInput.value = selected.dataset.defaultCost;
+            priceHintValue.textContent = 'Tk ' + current.toFixed(2);
+            priceHint.classList.remove('hidden');
+        };
+
+        const salePriceInput = row.querySelector('[data-sale-price-input]');
+        const fillSalePriceFromProduct = () => {
+            if (!salePriceInput) {
+                return;
             }
+            const picked = productSelect.options[productSelect.selectedIndex];
+            salePriceInput.value = picked && picked.value ? (picked.dataset.salePrice ?? '') : '';
+        };
+
+        productSelect.addEventListener('change', () => {
+            fillSalePriceFromProduct();
+            const current = currentProductCost();
+            const entered = unitCostInput.value;
+            if (current !== null && (entered === '' || (autoFilledCost !== null && Number(entered) === autoFilledCost))) {
+                unitCostInput.value = String(current);
+                autoFilledCost = current;
+            }
+            refreshPriceHint();
+        });
+
+        unitCostInput.addEventListener('input', () => {
+            autoFilledCost = null;
+            refreshPriceHint();
+        });
+
+        row.querySelector('[data-use-current-price]').addEventListener('click', () => {
+            const current = currentProductCost();
+            if (current === null) {
+                return;
+            }
+            unitCostInput.value = String(current);
+            autoFilledCost = current;
+            refreshPriceHint();
+            refreshSummary();
         });
 
         const idInput = row.querySelector('[data-line-id-input]');
@@ -408,6 +585,10 @@
             }
             if (prefill.product_id) {
                 productSelect.value = prefill.product_id;
+                fillSalePriceFromProduct();
+            }
+            if (salePriceInput && prefill.sale_price !== undefined && prefill.sale_price !== null && prefill.sale_price !== '') {
+                salePriceInput.value = prefill.sale_price;
             }
             if (prefill.qty_ordered) {
                 row.querySelector('[data-key="qty_ordered"]').value = prefill.qty_ordered;
@@ -415,6 +596,7 @@
             if (prefill.unit_cost) {
                 unitCostInput.value = prefill.unit_cost;
             }
+            receivedQty = Number(prefill.qty_received) || 0;
             const hint = row.querySelector('[data-received-hint]');
             if (hint && Number(prefill.qty_received) > 0) {
                 hint.textContent = `This line already has ${prefill.qty_received} units received — ordered qty must stay at least that high; line cannot be removed.`;
@@ -424,9 +606,126 @@
 
         linesContainer.appendChild(fragment);
         wireProductSearch(row);
+        refreshPriceHint();
         refreshNames();
         refreshSummary();
     }
+
+    const quickProductUrl = @json(route('products.quick-store'));
+    const csrfToken = @json(csrf_token());
+
+    // Edit rows read products from server-rendered <option>s; add the new one
+    // to the row template and to every row already on the page.
+    function registerProductOption(product) {
+        const selects = [template.content.querySelector('[data-product-select]'), ...linesContainer.querySelectorAll('[data-product-select]')].filter(Boolean);
+        selects.forEach((select) => {
+            if ([...select.options].some((o) => o.value === String(product.id))) {
+                return;
+            }
+            const option = document.createElement('option');
+            option.value = String(product.id);
+            option.textContent = product.label;
+            option.dataset.defaultCost = String(product.default_purchase_price);
+            option.dataset.salePrice = String(product.default_sale_price ?? '');
+            option.dataset.maxDiscount = product.maximum_deductible === null || product.maximum_deductible === undefined ? '' : String(product.maximum_deductible);
+            option.dataset.search = product.search;
+            select.appendChild(option);
+        });
+    }
+
+    const quickModal = document.getElementById('quick-product-modal');
+    const quickForm = document.getElementById('quick-product-form');
+    const openQuickBtn = document.getElementById('open-quick-product');
+
+    function setQuickModalOpen(open) {
+        if (!quickModal) {
+            return;
+        }
+        quickModal.classList.toggle('hidden', !open);
+        quickModal.setAttribute('aria-hidden', open ? 'false' : 'true');
+        document.body.classList.toggle('overflow-hidden', open);
+    }
+
+    // The fields are the Products drawer form; restore a fresh copy (Alpine
+    // re-initialises the pickers and price box) instead of resetting by hand.
+    const quickFieldsHost = document.getElementById('quick-product-fields');
+    const quickFieldsMarkup = quickFieldsHost ? quickFieldsHost.innerHTML : '';
+    let quickFieldsDirty = false;
+
+    function resetQuickProductForm() {
+        if (!quickFieldsHost || !quickFieldsDirty) {
+            return;
+        }
+        quickFieldsHost.innerHTML = quickFieldsMarkup;
+        quickFieldsDirty = false;
+    }
+
+    function showQuickErrors(messages) {
+        const box = document.getElementById('quick-product-errors');
+        if (!box) {
+            return;
+        }
+        if (!messages.length) {
+            box.classList.add('hidden');
+            box.innerHTML = '';
+            return;
+        }
+        box.classList.remove('hidden');
+        box.innerHTML = '<ul class="list-disc pl-5">' + messages.map((msg) => `<li>${msg}</li>`).join('') + '</ul>';
+    }
+
+    openQuickBtn?.addEventListener('click', () => {
+        showQuickErrors([]);
+        resetQuickProductForm();
+        setQuickModalOpen(true);
+        quickForm?.querySelector('input[name="sku"]')?.focus();
+    });
+
+    quickModal?.querySelectorAll('[data-close-quick-product]').forEach((el) => {
+        el.addEventListener('click', () => setQuickModalOpen(false));
+    });
+
+    quickForm?.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const submitBtn = document.getElementById('quick-product-submit');
+        submitBtn.disabled = true;
+        showQuickErrors([]);
+
+        const formData = new FormData(quickForm);
+        quickFieldsDirty = true;
+        try {
+            const response = await fetch(quickProductUrl, {
+                method: 'POST',
+                headers: {
+                    Accept: 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-CSRF-TOKEN': csrfToken,
+                },
+                body: formData,
+            });
+            const payload = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                const messages = payload.errors
+                    ? Object.values(payload.errors).flat()
+                    : [payload.message || 'Could not create product.'];
+                showQuickErrors(messages);
+                return;
+            }
+
+            registerProductOption(payload.product);
+            addLine({
+                product_id: String(payload.product.id),
+                qty_ordered: '1',
+                unit_cost: String(payload.product.default_purchase_price),
+            });
+            resetQuickProductForm();
+            setQuickModalOpen(false);
+        } catch (error) {
+            showQuickErrors(['Network error while creating product.']);
+        } finally {
+            submitBtn.disabled = false;
+        }
+    });
 
     addLineButton.addEventListener('click', () => addLine());
     discountInput?.addEventListener('input', refreshSummary);

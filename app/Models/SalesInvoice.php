@@ -23,6 +23,7 @@ class SalesInvoice extends Model
         'invoice_number', 'invoice_date', 'branch_id', 'customer_id', 'sale_type', 'status', 'subtotal',
         'payment_status', 'discount_total', 'tax_total', 'grand_total', 'amount_paid', 'amount_due', 'notes', 'pdf_path',
         'created_by', 'referrer_id', 'posted_by', 'posted_at',
+        'khata_sl_no',
         'credit_due_date', 'installment_down_payment', 'installment_count', 'installment_first_due_date',
         'installment_frequency', 'installment_custom_days', 'installment_penalty_enabled', 'installment_penalty_rate',
         'guarantor_name', 'guarantor_address', 'guarantor_phone_numbers', 'guarantor_notes', 'guarantor_nid_number',
@@ -631,5 +632,29 @@ class SalesInvoice extends Model
             ->sum('qty');
 
         return (int) $returnedQty >= (int) $line->qty;
+    }
+
+    /**
+     * How many times the Khata SL No. was changed from the details page.
+     */
+    public function khataEditCount(): int
+    {
+        return AuditLog::query()
+            ->where('action', 'sales_invoice.khata_sl_no_changed')
+            ->where('entity_type', self::class)
+            ->where('entity_id', $this->id)
+            ->count();
+    }
+
+    /**
+     * Staff may correct the Khata SL No. once; after that only an admin.
+     */
+    public function canEditKhataSlNo(?User $user): bool
+    {
+        if (! $user || ! in_array($this->sale_type, ['credit', 'installment'], true) || $this->trashed()) {
+            return false;
+        }
+
+        return $user->isAdmin() || $this->khataEditCount() === 0;
     }
 }

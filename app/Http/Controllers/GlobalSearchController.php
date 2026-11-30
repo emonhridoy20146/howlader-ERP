@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\AppliesInventoryLocationContext;
 use App\Services\GlobalSearchService;
+use App\Support\BranchAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -43,11 +44,12 @@ class GlobalSearchController extends Controller
      */
     private function branchScopeIds(): array
     {
-        $user = auth()->user();
-        if (! $user || $user->isAdmin() || $user->hasPermission('location.view-all')) {
+        $allowed = BranchAccess::allowedIds(auth()->user());
+        if ($allowed === null) {
             return [];
         }
 
-        return $user->accessibleLocationIds();
+        // No assigned branch: id 0 matches nothing instead of "every branch".
+        return $allowed === [] ? [0] : $allowed;
     }
 }

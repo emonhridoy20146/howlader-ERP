@@ -52,7 +52,7 @@
 						<td class="px-4 py-3 text-right tabular-nums">{{ number_format((int) $row->reserved_qty) }}</td>
 						<td class="px-4 py-3 text-right tabular-nums font-semibold {{ (int) $row->available_qty <= 0 ? 'text-rose-700' : 'text-emerald-700' }}">{{ number_format((int) $row->available_qty) }}</td>
 						<td class="px-4 py-3 text-right tabular-nums font-medium text-slate-900">{{ number_format((float) ($row->total_stock_value ?? 0), 2) }}</td>
-						<td class="px-4 py-3 text-right tabular-nums text-slate-700">{{ number_format((float) ($row->value_at_cost ?? 0), 2) }}</td>
+						<td class="px-4 py-3 text-right tabular-nums text-slate-700">{{ (auth()->user()?->can('view-product-purchase-price') ? number_format((float) ($row->value_at_cost ?? 0), 2) : '—') }}</td>
 					</tr>
 				@endforeach
 			</tbody>

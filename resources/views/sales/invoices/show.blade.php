@@ -269,6 +269,32 @@
 					>Change</button>
 				@endif
 			</div>
+			@if (in_array($invoice->sale_type, ['credit', 'installment'], true) || $invoice->khata_sl_no)
+				<div x-data="{ editKhata: {{ $errors->has('khata_sl_no') ? 'true' : 'false' }} }">
+					<div x-show="!editKhata" class="flex flex-wrap items-center gap-2">
+						<span><span class="text-slate-500">Khata SL No.:</span> {{ $invoice->khata_sl_no ?: '—' }}</span>
+						@php $canEditKhata = $invoice->canEditKhataSlNo(auth()->user()); @endphp
+						@if ($canEditKhata)
+							@can('view', $invoice)
+								<button type="button" @click="editKhata = true; $nextTick(() => $refs.khata.focus())" class="rounded border border-slate-300 px-1.5 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50">Edit</button>
+							@endcan
+						@elseif (in_array($invoice->sale_type, ['credit', 'installment'], true) && ! $invoice->trashed())
+							<span class="text-[11px] text-slate-400">Edited once · admin only</span>
+						@endif
+					</div>
+					@if ($canEditKhata)
+						<form x-show="editKhata" x-cloak method="post" action="{{ route('sales.invoices.khata-sl-no', $invoice) }}" class="flex flex-wrap items-center gap-1.5" data-confirm="{{ auth()->user()?->isAdmin() ? 'Change the Khata SL No. of this invoice? The change is recorded in the audit log.' : 'Change the Khata SL No.? You can do this only once; after that only an admin can change it. The change is recorded in the audit log.' }}">
+							@csrf
+							@method('PATCH')
+							<label class="text-slate-500" for="khata-sl-no-edit">Khata SL No.:</label>
+							<input x-ref="khata" id="khata-sl-no-edit" type="text" name="khata_sl_no" maxlength="50" required value="{{ old('khata_sl_no', $invoice->khata_sl_no) }}" class="w-32 rounded-md border border-slate-300 px-2 py-1 text-sm">
+							<button type="submit" class="rounded-md bg-slate-900 px-2 py-1 text-xs font-semibold text-white hover:bg-slate-800">Save</button>
+							<button type="button" @click="editKhata = false" class="rounded-md border border-slate-200 px-2 py-1 text-xs text-slate-600 hover:bg-slate-50">Cancel</button>
+						</form>
+					@endif
+					@error('khata_sl_no')<p class="mt-1 text-xs text-rose-600">{{ $message }}</p>@enderror
+				</div>
+			@endif
 			<div><span class="text-slate-500">Invoice status:</span> {{ ucfirst(str_replace('_', ' ', $invoice->status)) }}</div>
 			<div><span class="text-slate-500">Payment status:</span> {{ ucfirst(str_replace('_', ' ', $invoice->payment_status)) }}</div>
 			<div><span class="text-slate-500">Subtotal:</span> {{ number_format((float) $invoice->subtotal, 2) }}</div>
@@ -572,6 +598,18 @@
 									<td class="px-4 py-3 text-right">
 										<div class="flex flex-col items-end gap-1.5">
 											@can('update-payment-method')
+												@if ($invoice->sale_type !== 'installment' && ! $payment->isHistoricalPayment() && ! $payment->skipsWalletGl() && $pivotDisc <= 0.009 && in_array($invoice->status, ['posted', 'active'], true))
+													<div x-data="{ editAmount: false }" class="flex flex-col items-end gap-1">
+														<button type="button" x-show="!editAmount" @click="editAmount = true; $nextTick(() => $refs.amount.select())" class="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-100">Edit amount</button>
+														<form x-show="editAmount" x-cloak method="post" action="{{ route('sales.invoices.payments.update-amount', [$invoice, $payment]) }}" class="flex items-center gap-1" data-confirm="Change this payment amount? Invoice due, customer balance and the wallet entry will be corrected.">
+															@csrf
+															@method('PATCH')
+															<input x-ref="amount" type="number" name="amount" step="0.01" min="0.01" max="{{ number_format($pivotCash + (float) $invoice->amount_due, 2, '.', '') }}" value="{{ number_format($pivotCash, 2, '.', '') }}" required class="w-28 rounded-md border border-slate-300 px-2 py-1 text-right text-xs">
+															<button type="submit" class="rounded-md bg-amber-600 px-2 py-1 text-xs font-semibold text-white hover:bg-amber-700">Save</button>
+															<button type="button" @click="editAmount = false" class="rounded-md border border-slate-200 px-2 py-1 text-xs text-slate-600 hover:bg-slate-50">Cancel</button>
+														</form>
+													</div>
+												@endif
 												@if (! $payment->skipsWalletGl() && in_array($invoice->status, ['posted', 'active'], true) && ($paymentMethodsForBranch ?? collect())->isNotEmpty())
 													<form method="post" action="{{ route('sales.invoices.payments.update-method', [$invoice, $payment]) }}" class="flex items-center gap-1">
 														@csrf

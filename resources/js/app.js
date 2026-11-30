@@ -49,6 +49,67 @@ document.addEventListener('submit', (event) => {
 
 document.addEventListener('alpine:init', () => {
     /**
+     * Logout button menu: lists the devices the user is signed in on (fetched
+     * when opened). Logging out never depends on the list loading.
+     */
+    Alpine.data('logoutMenu', (sessionsUrl) => ({
+        open: false,
+        loading: false,
+        loaded: false,
+        failed: false,
+        supported: true,
+        logsOutEverywhere: false,
+        sessions: [],
+
+        get otherCount() {
+            return this.sessions.filter((s) => !s.is_current).length;
+        },
+
+        get heading() {
+            if (!this.supported || this.sessions.length === 0) {
+                return 'Signed in';
+            }
+            return this.sessions.length === 1
+                ? 'Signed in on this device only'
+                : `Signed in on ${this.sessions.length} devices`;
+        },
+
+        toggle() {
+            this.open = !this.open;
+            if (this.open) {
+                this.load();
+            }
+        },
+
+        close() {
+            this.open = false;
+        },
+
+        async load() {
+            this.loading = true;
+            this.failed = false;
+            try {
+                const response = await fetch(sessionsUrl, {
+                    headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                    credentials: 'same-origin',
+                });
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}`);
+                }
+                const data = await response.json();
+                this.supported = Boolean(data.supported);
+                this.logsOutEverywhere = Boolean(data.logs_out_everywhere);
+                this.sessions = Array.isArray(data.sessions) ? data.sessions : [];
+                this.loaded = true;
+            } catch (e) {
+                this.failed = true;
+            } finally {
+                this.loading = false;
+            }
+        },
+    }));
+
+    /**
      * Kebab menu for index table rows: teleported panel avoids overflow clipping;
      * outside-close uses capture so it does not fight with the opening click.
      */
@@ -247,6 +308,9 @@ document.addEventListener('alpine:init', () => {
             if (this.pick.customer_id) {
                 url.searchParams.set('customer_id', String(this.pick.customer_id));
             }
+            if (this.pick.customerKey) {
+                url.searchParams.set('customer_key', this.pick.customerKey);
+            }
             const q = (this.pick.invoiceSearch || '').trim();
             if (q !== '') {
                 url.searchParams.set('q', q);
@@ -292,6 +356,7 @@ document.addEventListener('alpine:init', () => {
 
         selectCustomer(c) {
             this.pick.customer_id = String(c.id);
+            this.pick.customerKey = c.match_key || '';
             this.pick.customerSearch = c.name;
             this.pick.customerOpen = false;
             this.pick.sales_invoice_id = '';
@@ -322,7 +387,10 @@ document.addEventListener('alpine:init', () => {
         selectInvoice(inv) {
             this.pick.sales_invoice_id = String(inv.id);
             this.pick.customer_id = String(inv.customer_id);
-            this.pick.branch_id = String(inv.branch_id);
+            // Another branch's invoice: it is taken in at this user's branch.
+            this.pick.branch_id = inv.cross_branch ? (this.$el.dataset.defaultIntakeBranch || '') : String(inv.branch_id);
+            this.pick.lookup_key = inv.cross_branch ? (inv.lookup_key || '') : '';
+            this.pick.crossBranch = !!inv.cross_branch;
             this.pick.invoiceSearch = inv.invoice_number || '';
             this.pick.invoiceDetail = inv;
             this.pick.customerSearch = inv.customer_name || '';
@@ -345,6 +413,9 @@ document.addEventListener('alpine:init', () => {
                 customerOpen: false,
                 invoiceOpen: false,
                 invoiceDetail: null,
+                customerKey: '',
+                lookup_key: '',
+                crossBranch: false,
             };
         },
 
@@ -775,6 +846,13 @@ Alpine.start();
         token.name = '_token';
         token.value = csrfToken;
         form.appendChild(token);
+
+        // Idle timeout ends this device only, even for administrators.
+        const scope = document.createElement('input');
+        scope.type = 'hidden';
+        scope.name = 'scope';
+        scope.value = 'idle';
+        form.appendChild(scope);
 
         document.body.appendChild(form);
         form.submit();

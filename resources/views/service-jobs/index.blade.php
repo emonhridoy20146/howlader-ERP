@@ -79,7 +79,7 @@
 					<td class="px-4 py-3 font-mono text-xs font-medium text-slate-900">{{ $job->job_number }}</td>
 					<td class="px-4 py-3">
 						<div class="font-mono text-xs text-slate-800">{{ $job->serialItem?->serial_number ?? '—' }}</div>
-						<div class="mt-0.5 max-w-[14rem] truncate text-xs text-slate-500" title="{{ $job->serialItem?->product?->name }}">{{ $job->serialItem?->product?->name ?? '' }}</div>
+						<div class="mt-0.5 max-w-[14rem] truncate text-xs text-slate-500" title="{{ $job->productName() }}">{{ $job->productName() ?? '' }}</div>
 					</td>
 					<td class="px-4 py-3 text-slate-700">
 						<span class="text-sm text-slate-800">{{ $job->branch?->name }}</span>

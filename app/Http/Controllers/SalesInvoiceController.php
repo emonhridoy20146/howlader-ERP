@@ -41,6 +41,8 @@ use App\Services\PostedInvoiceSaleTypeChangeService;
 use App\Services\SalesLineDiscountLimitService;
 use App\Services\SalesInvoiceBranchChangeService;
 use App\Services\SalesPostingService;
+use App\Services\CustomerExposureService;
+use App\Support\BranchAccess;
 use App\Support\LedgerBackedInventory;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Http\JsonResponse;
@@ -69,9 +71,9 @@ class SalesInvoiceController extends Controller
     {
         $filters = [
             'q' => trim((string) $request->input('q', '')),
-            'status' => (string) $request->input('status', ''),
-            'payment_status' => (string) $request->input('payment_status', ''),
-            'sale_type' => (string) $request->input('sale_type', ''),
+            'status' => $this->multiFilter($request, 'status', ['draft', 'posted', 'active', 'completed', 'cancelled', 'returned']),
+            'payment_status' => $this->multiFilter($request, 'payment_status', ['unpaid', 'partial', 'paid']),
+            'sale_type' => $this->multiFilter($request, 'sale_type', ['default', 'credit', 'installment']),
             'date_from' => (string) $request->input('date_from', ''),
             'date_to' => (string) $request->input('date_to', ''),
         ];
@@ -88,19 +90,21 @@ class SalesInvoiceController extends Controller
             ->withMin('lines', 'unit_price')
             ->withMax('lines', 'unit_price')
             ->when($this->contextLocationId() !== null, fn ($query) => $query->where('branch_id', $this->contextLocationId()))
+            ->tap(fn ($query) => BranchAccess::scope($query, $request->user()))
             ->when($filters['q'] !== '', function ($query) use ($filters): void {
                 $keyword = $filters['q'];
                 $query->where(function ($subQuery) use ($keyword): void {
                     $subQuery->where('invoice_number', 'like', "%{$keyword}%")
+                        ->orWhere('khata_sl_no', 'like', "%{$keyword}%")
                         ->orWhereHas('customer', function ($customerQuery) use ($keyword): void {
                             $customerQuery->where('name', 'like', "%{$keyword}%")
                                 ->orWhere('phone', 'like', "%{$keyword}%");
                         });
                 });
             })
-            ->when($filters['status'] !== '', fn ($query) => $query->where('status', $filters['status']))
-            ->when($filters['payment_status'] !== '', fn ($query) => $query->where('payment_status', $filters['payment_status']))
-            ->when($filters['sale_type'] !== '', fn ($query) => $query->where('sale_type', $filters['sale_type']))
+            ->when($filters['status'] !== [], fn ($query) => $query->whereIn('status', $filters['status']))
+            ->when($filters['payment_status'] !== [], fn ($query) => $query->whereIn('payment_status', $filters['payment_status']))
+            ->when($filters['sale_type'] !== [], fn ($query) => $query->whereIn('sale_type', $filters['sale_type']))
             ->when($filters['date_from'] !== '', fn ($query) => $query->whereDate('invoice_date', '>=', $filters['date_from']))
             ->when($filters['date_to'] !== '', fn ($query) => $query->whereDate('invoice_date', '<=', $filters['date_to']));
 
@@ -112,7 +116,8 @@ class SalesInvoiceController extends Controller
             ->withQueryString();
 
         $kpiScope = SalesInvoice::query()
-            ->when($this->contextLocationId() !== null, fn ($query) => $query->where('branch_id', $this->contextLocationId()));
+            ->when($this->contextLocationId() !== null, fn ($query) => $query->where('branch_id', $this->contextLocationId()))
+            ->tap(fn ($query) => BranchAccess::scope($query, $request->user()));
 
         $kpis = [
             'total' => (clone $kpiScope)->count(),
@@ -129,6 +134,20 @@ class SalesInvoiceController extends Controller
         }
 
         return view('sales.invoices.index', compact('invoices', 'filters', 'kpis', 'paymentMethodsByBranch'));
+    }
+
+    /**
+     * Read a filter that may arrive as one value or as a checkbox list.
+     *
+     * @param  list<string>  $allowed
+     * @return list<string>
+     */
+    private function multiFilter(Request $request, string $key, array $allowed): array
+    {
+        $raw = $request->input($key, []);
+        $values = is_array($raw) ? $raw : [$raw];
+
+        return array_values(array_intersect($allowed, array_map(fn ($v) => trim((string) $v), $values)));
     }
 
     public function create(): View
@@ -328,6 +347,7 @@ class SalesInvoiceController extends Controller
             'customer_id' => ['required', 'exists:customers,id'],
             'referrer_id' => ['required', 'integer', 'exists:employees,id'],
             'sale_type' => ['required', 'in:default,credit,installment'],
+            'khata_sl_no' => ['nullable', 'string', 'max:50'],
             'credit_due_date' => ['nullable', 'date'],
             'installment_down_payment' => ['nullable', 'numeric', 'min:0'],
             'installment_count' => ['nullable', 'integer', 'min:1'],
@@ -431,6 +451,16 @@ class SalesInvoiceController extends Controller
                 ]);
             }
         }
+
+        // Draft edits must carry a Khata SL No. for credit/installment; posted revisions keep it optional
+        // so invoices created before this field existed can still be revised.
+        $data['khata_sl_no'] = $this->resolveKhataSlNo(
+            $data['khata_sl_no'] ?? null,
+            $revisePosted ? (string) $invoice->sale_type : (string) $data['sale_type'],
+            $revisePosted ? (int) $invoice->branch_id : (int) $data['branch_id'],
+            (int) $invoice->id,
+            ! $revisePosted,
+        );
 
         $preparedLines = $this->prepareLines($data['lines']);
 
@@ -566,6 +596,11 @@ class SalesInvoiceController extends Controller
                         $headerUpdate['payment_status'] = $paymentStatus;
                     }
 
+                    // Only touch the Khata SL No. when the form actually sent the field.
+                    if (in_array($invoiceModel->sale_type, ['credit', 'installment'], true) && $request->exists('khata_sl_no')) {
+                        $headerUpdate['khata_sl_no'] = $data['khata_sl_no'];
+                    }
+
                     $invoiceModel->update($headerUpdate);
 
                     $arRow = AccountsReceivableLedger::query()
@@ -681,6 +716,7 @@ class SalesInvoiceController extends Controller
                 'customer_id' => $data['customer_id'],
                 'referrer_id' => $data['referrer_id'] ?? null,
                 'sale_type' => $data['sale_type'],
+                'khata_sl_no' => in_array($data['sale_type'], ['credit', 'installment'], true) ? ($data['khata_sl_no'] ?? null) : null,
                 'credit_due_date' => $data['sale_type'] === 'credit' ? $data['credit_due_date'] : null,
                 'installment_down_payment' => $data['sale_type'] === 'installment' ? (float) ($data['installment_down_payment'] ?? 0) : null,
                 'installment_count' => $data['sale_type'] === 'installment' ? (int) ($data['installment_count'] ?? 0) : null,
@@ -925,6 +961,7 @@ class SalesInvoiceController extends Controller
         $invoices = SalesInvoice::onlyTrashed()
             ->with(['customer', 'branch'])
             ->when($this->contextLocationId() !== null, fn ($query) => $query->where('branch_id', $this->contextLocationId()))
+            ->tap(fn ($query) => BranchAccess::scope($query, $request->user()))
             ->when($filters['q'] !== '', function ($query) use ($filters): void {
                 $keyword = $filters['q'];
                 $query->where(function ($subQuery) use ($keyword): void {
@@ -1170,6 +1207,32 @@ class SalesInvoiceController extends Controller
 
         return redirect()->route('sales.invoices.show', $invoice)
             ->with('status', 'Write-off removed.');
+    }
+
+    /**
+     * Cross-branch risk summary for the invoice form: the customer's open dues
+     * in every branch, and whom they guarantee. Lookup by phone/NID only works
+     * with a complete number. Totals only, never invoice links.
+     */
+    public function customerInsight(Request $request, CustomerExposureService $exposure): JsonResponse
+    {
+        $this->authorize('viewAny', SalesInvoice::class);
+
+        $data = $request->validate([
+            'customer_id' => ['nullable', 'integer'],
+            'phone' => ['nullable', 'string', 'max:30'],
+            'nid' => ['nullable', 'string', 'max:30'],
+        ]);
+
+        if (! empty($data['customer_id'])) {
+            $customers = Customer::query()->whereKey((int) $data['customer_id'])->get();
+        } else {
+            $customers = $exposure->findByIdentifier($data['phone'] ?? null, $data['nid'] ?? null);
+        }
+
+        return response()->json([
+            'matches' => $customers->take(3)->map(fn (Customer $c) => $exposure->insight($c))->values(),
+        ]);
     }
 
     public function quickCreateCustomer(Request $request): JsonResponse
@@ -1624,6 +1687,87 @@ class SalesInvoiceController extends Controller
         }
     }
 
+    /**
+     * Normalises the Khata (paper ledger) SL No. for credit/installment sales and keeps it unique per branch.
+     * Returns null for cash sales. Soft-deleted invoices are ignored by the default scope.
+     */
+    /**
+     * Correct the Khata SL No. of an installment invoice from its details page.
+     * Any user who can open the invoice (branch rules apply via middleware)
+     * may do it; every change is written to the audit log.
+     */
+    public function updateKhataSlNo(Request $request, SalesInvoice $invoice, \App\Services\AuditLogger $audit): RedirectResponse
+    {
+        $this->authorize('view', $invoice);
+
+        if (! in_array($invoice->sale_type, ['credit', 'installment'], true)) {
+            return back()->withErrors(['khata_sl_no' => 'Khata SL No. can be edited here only on credit and installment invoices.']);
+        }
+
+        if (! $invoice->canEditKhataSlNo($request->user())) {
+            return back()->withErrors(['khata_sl_no' => 'Khata SL No. has already been edited once on this invoice. Only an admin can change it again.']);
+        }
+
+        $request->validate(['khata_sl_no' => ['required', 'string', 'max:50']]);
+
+        $value = $this->resolveKhataSlNo(
+            (string) $request->input('khata_sl_no'),
+            (string) $invoice->sale_type,
+            (int) $invoice->branch_id,
+            (int) $invoice->id,
+            true,
+        );
+
+        $before = $invoice->khata_sl_no;
+        if ($before === $value) {
+            return back()->with('status', 'Khata SL No. unchanged.');
+        }
+
+        $invoice->forceFill(['khata_sl_no' => $value])->save();
+
+        $audit->record('sales_invoice.khata_sl_no_changed', $invoice, ['khata_sl_no' => $before], [
+            'khata_sl_no' => $value,
+            'invoice_number' => $invoice->invoice_number,
+        ]);
+
+        return back()->with('status', 'Khata SL No. updated.');
+    }
+
+    private function resolveKhataSlNo(?string $raw, string $saleType, int $branchId, ?int $ignoreInvoiceId, bool $required): ?string
+    {
+        if (! in_array($saleType, ['credit', 'installment'], true)) {
+            return null;
+        }
+
+        $value = trim((string) $raw);
+
+        if ($value === '') {
+            if ($required) {
+                throw ValidationException::withMessages([
+                    'khata_sl_no' => 'Khata SL No. is required for credit and installment sales.',
+                ]);
+            }
+
+            return null;
+        }
+
+        $duplicate = SalesInvoice::query()
+            ->where('branch_id', $branchId)
+            ->where('khata_sl_no', $value)
+            ->when($ignoreInvoiceId !== null, fn ($q) => $q->whereKeyNot($ignoreInvoiceId))
+            ->first(['id', 'invoice_number']);
+
+        if ($duplicate !== null) {
+            $ref = $duplicate->invoice_number ?: 'draft #'.$duplicate->id;
+
+            throw ValidationException::withMessages([
+                'khata_sl_no' => "Khata SL No. {$value} is already used on invoice {$ref} at this branch.",
+            ]);
+        }
+
+        return $value;
+    }
+
     private function validateInvoiceInput(Request $request, bool $includePostNow): array
     {
         $rules = [
@@ -1632,6 +1776,7 @@ class SalesInvoiceController extends Controller
             'customer_id' => ['required', 'exists:customers,id'],
             'referrer_id' => ['required', 'integer', 'exists:employees,id'],
             'sale_type' => ['required', 'in:default,credit,installment'],
+            'khata_sl_no' => ['nullable', 'string', 'max:50'],
             'credit_due_date' => ['nullable', 'date'],
             'installment_down_payment' => ['nullable', 'numeric', 'min:0'],
             'installment_count' => ['nullable', 'integer', 'min:1'],
@@ -1686,6 +1831,14 @@ class SalesInvoiceController extends Controller
                 ]);
             }
         }
+
+        $data['khata_sl_no'] = $this->resolveKhataSlNo(
+            $data['khata_sl_no'] ?? null,
+            (string) $data['sale_type'],
+            (int) $data['branch_id'],
+            null,
+            true,
+        );
 
         $actor = auth()->user();
         if (! $actor instanceof User || ! $actor->can('apply-discount')) {
@@ -2016,6 +2169,7 @@ class SalesInvoiceController extends Controller
             'customer_id' => $data['customer_id'],
             'referrer_id' => $data['referrer_id'] ?? null,
             'sale_type' => $data['sale_type'],
+            'khata_sl_no' => in_array($data['sale_type'], ['credit', 'installment'], true) ? ($data['khata_sl_no'] ?? null) : null,
             'credit_due_date' => $data['sale_type'] === 'credit' ? $data['credit_due_date'] : null,
             'installment_down_payment' => $data['sale_type'] === 'installment' ? (float) ($data['installment_down_payment'] ?? 0) : null,
             'installment_count' => $data['sale_type'] === 'installment' ? (int) ($data['installment_count'] ?? 0) : null,

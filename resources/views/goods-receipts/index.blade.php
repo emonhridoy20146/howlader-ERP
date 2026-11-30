@@ -167,11 +167,15 @@
 										</form>
 									@endcan
 									@if($grn->status === 'draft')
-										<a href="{{ route('goods-receipts.edit', $grn) }}">Edit</a>
-										<form action="{{ route('goods-receipts.post', $grn) }}" method="post">
-											@csrf
-											<button type="submit">Post</button>
-										</form>
+										@can('update', $grn)
+											<a href="{{ route('goods-receipts.edit', $grn) }}">Edit</a>
+										@endcan
+										@can('post', $grn)
+											<form action="{{ route('goods-receipts.post', $grn) }}" method="post" data-confirm="Approve this goods receipt and add its items to stock?">
+												@csrf
+												<button type="submit">Approve &amp; post</button>
+											</form>
+										@endcan
 									@endif
 								</x-index-row-actions-menu>
 							</td>

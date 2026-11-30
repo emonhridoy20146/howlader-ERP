@@ -13,7 +13,7 @@ class ReturnOrder extends Model
     use HasFactory;
 
     protected $fillable = [
-        'return_number', 'sales_invoice_id', 'customer_id', 'branch_id', 'status', 'return_date', 'reason',
+        'return_number', 'sales_invoice_id', 'customer_id', 'branch_id', 'intake_branch_id', 'status', 'return_date', 'reason',
         'created_by', 'approved_by', 'approved_at', 'accepted_by', 'accepted_at',
         'refund_base_amount', 'refund_percentage', 'refund_settlement_amount',
         'refund_paid_amount', 'refund_due_amount', 'refund_status', 'resolution_notes', 'restocked_at',
@@ -57,6 +57,20 @@ class ReturnOrder extends Model
     public function customer(): BelongsTo
     {
         return $this->belongsTo(Customer::class);
+    }
+
+    public function intakeBranch(): BelongsTo
+    {
+        return $this->belongsTo(Location::class, 'intake_branch_id');
+    }
+
+    /**
+     * Where the returned goods physically sit: the intake branch when the
+     * return was taken in at another branch, otherwise the sale branch.
+     */
+    public function stockLocationId(): int
+    {
+        return (int) ($this->intake_branch_id ?: $this->branch_id);
     }
 
     public function branch(): BelongsTo

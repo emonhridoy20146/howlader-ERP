@@ -14,6 +14,7 @@
 	data-lookup-customers-url="{{ route('returns.lookup.customers') }}"
 	data-lookup-invoices-url="{{ route('returns.lookup.invoices') }}"
 	data-default-return-date="{{ old('return_date', now()->toDateString()) }}"
+	data-default-intake-branch="{{ (function () use ($locations) { $ctx = app(\App\Support\InventoryLocationContext::class)->currentId(); $own = auth()->user()?->branch_id; $ids = $locations->pluck('id')->map(fn ($i) => (int) $i)->all(); foreach ([$ctx, $own] as $c) { if ($c && in_array((int) $c, $ids, true)) { return (int) $c; } } return $ids[0] ?? ''; })() }}"
 	data-boot-open-create="{{ $returnSheetBoot['openCreate'] ? 'true' : 'false' }}"
 	@if ($returnSheetBoot['editForm'])
 		data-boot-edit='@json($returnSheetBoot['editForm'])'

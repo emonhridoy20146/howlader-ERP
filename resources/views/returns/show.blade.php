@@ -3,6 +3,7 @@
 @section('page-title', 'Return '.$return->return_number)
 @php
 	$selectedSerialIds = $return->returnLines->pluck('serial_item_id')->filter()->values()->all();
+	$damagedSerialIds = $return->returnLines->filter(fn ($rl) => $rl->isDamaged())->pluck('serial_item_id')->filter()->map(fn ($id) => (int) $id)->values()->all();
 	$qtyByLineId = $return->returnLines->whereNull('serial_item_id')->keyBy('sales_invoice_line_id');
 
 	$refundLineValueBase = round((float) ($refundLineValueBase ?? 0), 2);
@@ -138,7 +139,7 @@
 			<div><dt class="text-xs font-medium uppercase tracking-wide text-slate-500">Return number</dt><dd class="mt-0.5 font-mono">{{ $return->return_number }}</dd></div>
 			<div><dt class="text-xs font-medium uppercase tracking-wide text-slate-500">Status</dt><dd class="mt-0.5">{{ ucfirst($return->status) }}@if($return->isRolledBack()) <span class="text-rose-700">· Rolled back</span>@endif</dd></div>
 			<div><dt class="text-xs font-medium uppercase tracking-wide text-slate-500">Return date</dt><dd class="mt-0.5">{{ $return->return_date?->toDateString() ?? '—' }}</dd></div>
-			<div><dt class="text-xs font-medium uppercase tracking-wide text-slate-500">Branch</dt><dd class="mt-0.5">{{ $return->branch?->name ?? '—' }}</dd></div>
+			<div><dt class="text-xs font-medium uppercase tracking-wide text-slate-500">Branch</dt><dd class="mt-0.5">{{ $return->branch?->name ?? '—' }}@if ($return->intake_branch_id) <span class="block text-xs font-medium text-amber-700">Taken in at {{ $return->intakeBranch?->name ?? '—' }} (goods kept there)</span>@endif</dd></div>
 			<div><dt class="text-xs font-medium uppercase tracking-wide text-slate-500">Customer</dt><dd class="mt-0.5">{{ $return->customer?->name ?? '—' }}</dd></div>
 			<div><dt class="text-xs font-medium uppercase tracking-wide text-slate-500">Invoice</dt><dd class="mt-0.5 font-mono text-xs">@if ($return->salesInvoice)<a href="{{ route('sales.invoices.show', $return->salesInvoice) }}" class="text-indigo-700 hover:text-indigo-900">{{ $return->salesInvoice->invoice_number }}</a>@else—@endif</dd></div>
 			@if ($return->salesInvoice)
@@ -218,6 +219,14 @@
 							<span class="tabular-nums">Qty {{ $rl->qty }}</span>
 							<span class="text-slate-500">— {{ $rl->salesInvoiceLine?->product?->name ?? 'Line' }}</span>
 						@endif
+						@if ($rl->isDamaged())
+							<span class="ml-1 rounded bg-rose-100 px-1.5 py-0.5 text-[11px] font-semibold text-rose-700">Damaged</span>
+						@else
+							<span class="ml-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-700">Good · restock</span>
+						@endif
+						@if ($rl->condition_notes)
+							<span class="block text-xs text-slate-500">{{ $rl->condition_notes }}</span>
+						@endif
 					</li>
 				@endforeach
 			</ul>
@@ -253,6 +262,10 @@
 											>
 											<span class="font-mono text-xs">{{ $sls->serialItem?->serial_number ?: $sls->serialItem?->manufacturer_serial ?: 'SN '.$sid }}</span>
 										</label>
+										<label class="flex cursor-pointer items-center gap-1 text-xs text-rose-700">
+											<input type="checkbox" name="lines[{{ $line->id }}][damaged_serials][]" value="{{ $sid }}" class="rounded border-rose-300 text-rose-600" @checked(in_array($sid, $damagedSerialIds ?? [], true))>
+											Damaged
+										</label>
 									@endforeach
 								</div>
 							@else
@@ -266,7 +279,12 @@
 									value="{{ old('lines.'.$line->id.'.qty', $qtyByLineId->get($line->id)?->qty ?? 0) }}"
 									class="mt-1 w-32 rounded-lg border border-slate-300 px-3 py-2 text-sm"
 								>
+								<select name="lines[{{ $line->id }}][condition]" class="ml-2 mt-1 rounded-lg border border-slate-300 px-2 py-2 text-sm">
+									<option value="good" @selected(! ($qtyByLineId->get($line->id)?->isDamaged() ?? false))>Good · restock</option>
+									<option value="damaged" @selected($qtyByLineId->get($line->id)?->isDamaged() ?? false)>Damaged · keep out of stock</option>
+								</select>
 							@endif
+							<input type="text" name="lines[{{ $line->id }}][condition_note]" maxlength="1000" value="{{ $return->returnLines->firstWhere('sales_invoice_line_id', $line->id)?->condition_notes }}" placeholder="Condition / complaint note (optional)" class="mt-2 w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs">
 						</div>
 					@endforeach
 					<div class="flex justify-end">
@@ -357,6 +375,10 @@
 						@endif
 						<form action="{{ route('returns.resolve', $return) }}" method="post" class="space-y-4">
 							@csrf
+							<div class="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+								<span class="text-xs text-slate-600">Customer gets nothing back (complaint / damage accepted without refund)?</span>
+								<button type="button" @click="settlementMode = 'full'; refundAmountMode = 'percent'; refundPercentage = 0; payNowAmount = 0" class="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100">No refund</button>
+							</div>
 							<div>
 								<label for="resolve_settlement_mode" class="text-xs font-medium text-slate-600">Settlement mode</label>
 								<select id="resolve_settlement_mode" name="settlement_mode" x-model="settlementMode" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" required>

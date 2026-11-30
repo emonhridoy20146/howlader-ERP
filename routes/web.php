@@ -70,12 +70,16 @@ Route::middleware('guest')->group(function () {
     Route::post('/login', [LoginController::class, 'login'])->name('login.attempt');
 });
 
-Route::middleware(['auth', 'active-user', 'route-access'])->group(function () {
+Route::middleware(['auth', 'active-user', 'route-access', 'branch-documents'])->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
     Route::get('/search', GlobalSearchController::class)->name('search');
     Route::get('/search/live', [GlobalSearchController::class, 'live'])->name('search.live');
     Route::post('/context/location', [ContextLocationController::class, 'update'])->name('context.location');
     Route::post('/logout', [LoginController::class, 'logout'])->name('logout');
+    Route::get('/account/sessions', [LoginController::class, 'sessions'])->name('account.sessions');
+    Route::get('audit-logs', [\App\Http\Controllers\AuditLogController::class, 'index'])->name('audit-logs.index');
+    Route::get('damaged-goods', [\App\Http\Controllers\DamagedGoodsController::class, 'index'])->name('damaged-goods.index');
+    Route::get('damaged-goods/serial/{serial}', [\App\Http\Controllers\DamagedGoodsController::class, 'serial'])->name('damaged-goods.serial');
     Route::post('/impersonation/leave', [UserImpersonationController::class, 'destroy'])->name('impersonation.leave');
 
     Route::get('profile', [ProfileController::class, 'edit'])->name('profile.edit');
@@ -168,6 +172,9 @@ Route::middleware(['auth', 'active-user', 'route-access'])->group(function () {
     Route::resource('purchase-orders', PurchaseOrderController::class)->only(['index', 'create', 'store', 'show', 'edit', 'update', 'destroy']);
     Route::get('purchase-orders/{purchase_order}/receipt', [PurchaseOrderController::class, 'receipt'])->name('purchase-orders.receipt');
     Route::post('purchase-orders/{purchase_order}/approve', [PurchaseOrderController::class, 'approve'])->name('purchase-orders.approve');
+    Route::post('purchase-orders/{purchase_order}/cancel', [PurchaseOrderController::class, 'cancel'])->name('purchase-orders.cancel');
+    Route::post('purchase-orders/{purchase_order}/close-short', [PurchaseOrderController::class, 'closeShort'])->name('purchase-orders.close-short');
+    Route::patch('purchase-orders/{purchase_order}/shortfalls/{shortfall}', [PurchaseOrderController::class, 'updateShortfall'])->name('purchase-orders.shortfalls.update');
     Route::post('purchase-orders/{purchase_order}/payments', [PurchaseOrderController::class, 'storePayment'])->name('purchase-orders.payments.store');
     Route::post('purchase-orders/{purchase_order}/refunds', [PurchaseOrderController::class, 'storeSupplierRefund'])->name('purchase-orders.refunds.store');
     Route::delete('purchase-orders/{purchase_order}/payments/{purchase_order_payment}', [PurchaseOrderController::class, 'destroyPayment'])->name('purchase-orders.payments.destroy');
@@ -201,6 +208,7 @@ Route::middleware(['auth', 'active-user', 'route-access'])->group(function () {
     Route::post('inventory/stock-levels/sync', [InventoryStockController::class, 'sync'])->name('inventory.stock-levels.sync');
 
     Route::post('sales/invoices/customers/quick-create', [SalesInvoiceController::class, 'quickCreateCustomer'])->name('sales.invoices.customers.quick-create');
+    Route::get('sales/invoices/customer-insight', [SalesInvoiceController::class, 'customerInsight'])->name('sales.invoices.customer-insight');
     Route::get('sales/invoices/serial-suggestions', [SalesInvoiceController::class, 'serialSuggestions'])->name('sales.invoices.serial-suggestions');
     Route::get('sales/invoices/resolve-serial-scan', [SalesInvoiceController::class, 'resolveSerialScan'])->name('sales.invoices.resolve-serial-scan');
     Route::get('sales/invoices/trashed', [SalesInvoiceController::class, 'trashed'])->name('sales.invoices.trashed');
@@ -210,6 +218,7 @@ Route::middleware(['auth', 'active-user', 'route-access'])->group(function () {
     Route::get('sales/invoices/{invoice}/print', [SalesInvoiceController::class, 'print'])->name('sales.invoices.print');
     Route::post('sales/invoices/{invoice}/activate-installment', [SalesInvoiceController::class, 'activateInstallment'])->name('sales.invoices.activate-installment');
     Route::post('sales/invoices/{invoice}/guarantor', [SalesInvoiceController::class, 'updateGuarantor'])->name('sales.invoices.guarantor');
+    Route::patch('sales/invoices/{invoice}/khata-sl-no', [SalesInvoiceController::class, 'updateKhataSlNo'])->name('sales.invoices.khata-sl-no');
     Route::post('sales/invoices/{invoice}/branch', [SalesInvoiceController::class, 'updateBranch'])->name('sales.invoices.branch');
     Route::post('sales/invoices/{invoice}/sale-type', [SalesInvoiceController::class, 'changeSaleType'])->name('sales.invoices.sale-type');
     Route::post('sales/invoices/{invoice}/post', [SalesInvoiceController::class, 'post'])->name('sales.invoices.post');
@@ -221,6 +230,8 @@ Route::middleware(['auth', 'active-user', 'route-access'])->group(function () {
     Route::post('sales/invoices/{invoice}/historical-payments', [PaymentController::class, 'storeHistorical'])->name('sales.invoices.historical-payments.store');
     Route::patch('sales/invoices/{invoice}/payments/{payment}/payment-method', [PaymentController::class, 'updatePaymentMethod'])
         ->name('sales.invoices.payments.update-method');
+    Route::patch('sales/invoices/{invoice}/payments/{payment}/amount', [PaymentController::class, 'updateAmount'])
+        ->name('sales.invoices.payments.update-amount');
     Route::delete('sales/invoices/{invoice}/payment-allocations/{allocation}', [PaymentController::class, 'destroyAllocation'])
         ->name('sales.invoices.payment-allocations.destroy');
 
@@ -244,6 +255,7 @@ Route::middleware(['auth', 'active-user', 'route-access'])->group(function () {
     Route::post('returns/{return}/pay-refund', [ReturnController::class, 'payRefund'])->name('returns.pay-refund');
     Route::post('returns/{return}/rollback', [ReturnController::class, 'rollback'])->name('returns.rollback');
     Route::get('service-jobs/serials/search', [ServiceJobController::class, 'serialSearch'])->name('service-jobs.serials.search');
+    Route::get('service-jobs/invoice-lookup', [ServiceJobController::class, 'invoiceLookup'])->name('service-jobs.invoice-lookup');
     Route::resource('service-jobs', ServiceJobController::class)->only(['index', 'create', 'store', 'show', 'edit', 'update']);
 
     Route::get('forecasts', [ForecastController::class, 'index'])->name('forecasts.index');

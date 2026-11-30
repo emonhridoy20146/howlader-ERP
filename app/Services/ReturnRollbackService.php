@@ -45,7 +45,7 @@ class ReturnRollbackService
                 ->lockForUpdate()
                 ->findOrFail($locked->sales_invoice_id);
 
-            $locationId = (int) $locked->branch_id;
+            $locationId = $locked->stockLocationId();
             $ledgerTime = Carbon::now();
 
             foreach ($locked->returnLines as $returnLine) {
@@ -145,7 +145,9 @@ class ReturnRollbackService
             );
         }
 
-        if ($serial->status !== 'in_stock') {
+        $damaged = method_exists($returnLine, 'isDamaged') && $returnLine->isDamaged();
+
+        if ($serial->status !== ($damaged ? 'damaged' : 'in_stock')) {
             throw new InvalidStateException(
                 'Serial '.$serial->serial_number.' is not in stock; it may have been sold or moved again.',
             );
@@ -180,6 +182,11 @@ class ReturnRollbackService
 
         $saleLineSerial->update(['released_at' => null]);
 
+        if ($damaged) {
+            // return_receive (+1) and damage_out (-1) already net to zero.
+            return;
+        }
+
         StockLedger::create([
             'event_time' => $ledgerTime,
             'product_id' => $line->product_id,
@@ -206,6 +213,7 @@ class ReturnRollbackService
         if ($qty <= 0) {
             throw new InvalidStateException('Invalid return quantity for rollback.');
         }
+        $damaged = method_exists($returnLine, 'isDamaged') && $returnLine->isDamaged();
 
         // Units that came back with a generated serial (serialized product, old invoice line without serials).
         $generatedSerialIds = StockLedger::query()
@@ -231,13 +239,17 @@ class ReturnRollbackService
             foreach ($generatedSerialIds as $serialId) {
                 $serial = SerialItem::query()->lockForUpdate()->findOrFail((int) $serialId);
 
-                if ($serial->status !== 'in_stock' || (int) $serial->current_location_id !== $locationId) {
+                if ($serial->status !== ($damaged ? 'damaged' : 'in_stock') || (int) $serial->current_location_id !== $locationId) {
                     throw new InvalidStateException(
                         'Cannot roll back: returned unit '.$serial->serial_number.' is no longer in stock at this branch.',
                     );
                 }
 
                 $serial->update(['status' => 'sold']);
+
+                if ($damaged) {
+                    continue;
+                }
 
                 StockLedger::create([
                     'event_time' => $ledgerTime,
@@ -253,6 +265,11 @@ class ReturnRollbackService
                 ]);
             }
 
+            return;
+        }
+
+        if ($damaged) {
+            // The damaged quantity never re-entered sellable stock.
             return;
         }
 

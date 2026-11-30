@@ -155,6 +155,32 @@ class FieldApiTest extends TestCase
         $this->api()->getJson('/api/field/v1/customers?branch_id=999')->assertOk()->assertJsonCount(0, 'data');
     }
 
+    public function test_invoices_all_adds_cash_customers_and_cash_invoices(): void
+    {
+        $cashBuyer = Customer::create(['customer_code' => 'CUS-T2', 'name' => 'Cash Buyer', 'phone' => '01700000009', 'branch_id' => $this->branch->id, 'is_active' => true, 'outstanding_balance' => 0]);
+        SalesInvoice::create([
+            'invoice_number' => 'INV-C1', 'branch_id' => $this->branch->id, 'customer_id' => $cashBuyer->id, 'invoice_date' => now()->toDateString(),
+            'sale_type' => 'cash', 'status' => 'posted', 'payment_status' => 'paid', 'subtotal' => 500, 'discount_total' => 0, 'tax_total' => 0,
+            'grand_total' => 500, 'amount_paid' => 500, 'amount_due' => 0, 'created_by' => $this->invoice->created_by,
+        ]);
+
+        // Default (receivables): the cash-only customer is not listed.
+        $this->api()->getJson('/api/field/v1/customers')->assertOk()->assertJsonCount(1, 'data');
+
+        // scope=all lists every customer; invoices=all also returns cash invoices.
+        $res = $this->api()->getJson('/api/field/v1/customers?scope=all&invoices=all')->assertOk()->assertJsonCount(2, 'data');
+        $cash = collect($res->json('data'))->firstWhere('id', $cashBuyer->id);
+        $this->assertSame('cash', $cash['invoices'][0]['sale_type']);
+        $this->assertFalse($cash['invoices'][0]['collectable']);
+
+        // scope=all without invoices=all keeps the old invoice filter (installment and credit only).
+        $old = collect($this->api()->getJson('/api/field/v1/customers?scope=all')->json('data'))->firstWhere('id', $cashBuyer->id);
+        $this->assertSame([], $old['invoices']);
+
+        $this->api()->getJson('/api/field/v1/customers/'.$cashBuyer->id.'?invoices=all')->assertOk()->assertJsonPath('data.invoices.0.sale_type', 'cash');
+        $this->api()->getJson('/api/field/v1/customers?invoices=bogus')->assertStatus(422);
+    }
+
     public function test_post_payment_is_idempotent_and_follows_erp_rules(): void
     {
         $key = (string) Str::uuid();
@@ -185,6 +211,50 @@ class FieldApiTest extends TestCase
         $this->assertSame('field_app', $row['source']);
         $this->assertSame($key, $row['idempotency_key']);
         $this->assertSame('Test Collector', $row['collector_name']);
+    }
+
+    public function test_a_collector_without_an_erp_employee_is_posted_by_name_with_an_empty_referrer(): void
+    {
+        $key = (string) Str::uuid();
+        $body = $this->paymentBody(['collector_employee_id' => null, 'collector_name' => 'Rahim Field']);
+        $res = $this->api()->withHeaders(['Idempotency-Key' => $key])->postJson('/api/field/v1/payments', $body)->assertCreated();
+        $this->assertSame([['installment_no' => 1, 'amount' => '1000.00'], ['installment_no' => 2, 'amount' => '500.00']], $res->json('data.allocations'));
+        $payment = Payment::query()->findOrFail($res->json('data.id'));
+        $this->assertNull($payment->referrer_employee_id);
+        $this->assertSame('Rahim Field', $payment->reference_no);
+        $this->assertStringContainsString('Collected by Rahim Field (no ERP employee)', (string) $payment->notes);
+        $this->assertSame($this->integration->id, (int) $payment->recorded_by);
+        $this->api()->withHeaders(['Idempotency-Key' => $key])->postJson('/api/field/v1/payments', $body)
+            ->assertOk()->assertJsonPath('idempotent_replay', true);
+
+        $row = collect($this->api()->getJson('/api/field/v1/customers/'.$this->customer->id)->json('data.recent_payments'))->firstWhere('id', $payment->id);
+        $this->assertNull($row['collector_employee_id']);
+        $this->assertSame('Rahim Field', $row['collector_name']);
+
+        // neither an employee nor a name: refused, nothing stored
+        $this->api()->withHeaders(['Idempotency-Key' => (string) Str::uuid()])
+            ->postJson('/api/field/v1/payments', $this->paymentBody(['collector_employee_id' => null, 'amount' => '10.00']))
+            ->assertStatus(422)->assertJsonPath('error.code', 'VALIDATION_FAILED');
+        $this->assertSame(1, Payment::query()->where('direction', 'inbound')->count());
+    }
+
+    public function test_schedule_lines_show_which_payment_paid_them_and_invoice_totals(): void
+    {
+        $paymentId = $this->api()->withHeaders(['Idempotency-Key' => (string) Str::uuid()])
+            ->postJson('/api/field/v1/payments', $this->paymentBody())->assertCreated()->json('data.id');
+
+        $inv = $this->api()->getJson('/api/field/v1/customers/'.$this->customer->id)->assertOk()->json('data.invoices.0');
+        $lines = $inv['installment_plan']['schedules'];
+        $this->assertSame([['payment_id' => $paymentId, 'payment_number' => Payment::query()->findOrFail($paymentId)->payment_number, 'payment_date' => now()->toDateString(), 'amount' => '1000.00']], $lines[0]['payments']);
+        $this->assertSame('500.00', $lines[1]['payments'][0]['amount']);
+        $this->assertSame([], $lines[2]['payments']);
+        $this->assertSame('0.00', $lines[0]['written_off']);
+        $this->assertIsString($inv['installment_plan']['penalty_rate']);
+        $this->assertEqualsWithDelta(0.0, (float) $inv['installment_plan']['penalty_rate'], 0.00001);
+        $this->assertSame('4000.00', $inv['subtotal']);
+        $this->assertSame('0.00', $inv['tax_total']);
+        $this->assertSame('0.00', $inv['settlement_discount']);
+        $this->assertSame('0.00', $inv['refunded']);
     }
 
     public function test_any_past_date_is_accepted_by_default(): void

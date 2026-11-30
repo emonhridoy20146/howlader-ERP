@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\BranchAccess;
 use App\Http\Controllers\Concerns\AppliesInventoryLocationContext;
 use App\Models\InstallmentPlan;
 use App\Models\InstallmentSchedule;
@@ -23,6 +24,7 @@ class InstallmentPlanController extends Controller
 
         $plans = InstallmentPlan::query()
             ->with(['salesInvoice.customer', 'salesInvoice.branch', 'schedules'])
+            ->whereHas('salesInvoice', fn ($q) => BranchAccess::scope($q, $request->user()))
             ->when($this->contextLocationId() !== null, function ($query): void {
                 $branchId = $this->contextLocationId();
                 $query->whereHas('salesInvoice', fn ($q) => $q->where('branch_id', $branchId));
@@ -46,6 +48,7 @@ class InstallmentPlanController extends Controller
             ->withQueryString();
 
         $kpiScope = InstallmentPlan::query()
+            ->whereHas('salesInvoice', fn ($q) => BranchAccess::scope($q, $request->user()))
             ->when($this->contextLocationId() !== null, function ($query): void {
                 $branchId = $this->contextLocationId();
                 $query->whereHas('salesInvoice', fn ($q) => $q->where('branch_id', $branchId));
@@ -53,6 +56,7 @@ class InstallmentPlanController extends Controller
 
         $overdueSchedules = InstallmentSchedule::query()
             ->where('status', 'overdue')
+            ->whereHas('installmentPlan.salesInvoice', fn ($q) => BranchAccess::scope($q, $request->user()))
             ->when($this->contextLocationId() !== null, function ($query): void {
                 $branchId = $this->contextLocationId();
                 $query->whereHas('installmentPlan.salesInvoice', fn ($q) => $q->where('branch_id', $branchId));

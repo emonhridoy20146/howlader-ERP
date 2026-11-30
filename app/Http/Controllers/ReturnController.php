@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\BranchAccess;
 use App\Http\Controllers\Concerns\AppliesInventoryLocationContext;
 use App\Exceptions\InvalidStateException;
 use App\Models\AppSetting;
@@ -46,8 +47,9 @@ class ReturnController extends Controller
         ];
 
         $returns = ReturnOrder::query()
-            ->with(['customer', 'branch', 'salesInvoice', 'refund'])
-            ->when($this->contextLocationId() !== null, fn ($query) => $query->where('branch_id', $this->contextLocationId()))
+            ->with(['customer', 'branch', 'intakeBranch', 'salesInvoice', 'refund'])
+            ->when($this->contextLocationId() !== null, fn ($query) => $query->where(fn ($q) => $q->where('branch_id', $this->contextLocationId())->orWhere('intake_branch_id', $this->contextLocationId())))
+            ->tap(fn ($query) => $this->scopeReturnsToUser($query, $request))
             ->when($filters['q'] !== '', fn ($query) => $query->where('return_number', 'like', "%{$filters['q']}%"))
             ->when($filters['status'] !== '', fn ($query) => $query->where('status', $filters['status']))
             ->when($filters['date_from'] !== '', fn ($query) => $query->whereDate('return_date', '>=', $filters['date_from']))
@@ -65,7 +67,8 @@ class ReturnController extends Controller
             ->withQueryString();
 
         $kpiScope = ReturnOrder::query()
-            ->when($this->contextLocationId() !== null, fn ($query) => $query->where('branch_id', $this->contextLocationId()));
+            ->when($this->contextLocationId() !== null, fn ($query) => $query->where(fn ($q) => $q->where('branch_id', $this->contextLocationId())->orWhere('intake_branch_id', $this->contextLocationId())))
+            ->tap(fn ($query) => $this->scopeReturnsToUser($query, $request));
 
         $kpis = [
             'total' => (clone $kpiScope)->count(),
@@ -242,9 +245,19 @@ class ReturnController extends Controller
             })
             ->orderBy('name')
             ->limit(40)
-            ->get(['id', 'name', 'customer_code', 'phone']);
+            ->get(['id', 'name', 'customer_code', 'phone', 'phone_numbers', 'id_number']);
 
-        return response()->json(['customers' => $rows]);
+        // A complete phone / NID lets this branch see the customer's invoices
+        // in every branch (for a return or complaint), nothing more.
+        $fullKey = $this->fullIdentifier($q);
+
+        return response()->json(['customers' => $rows->map(fn (Customer $c) => [
+            'id' => $c->id,
+            'name' => $c->name,
+            'customer_code' => $c->customer_code,
+            'phone' => $c->phone,
+            'match_key' => $fullKey !== null && $this->customerMatchesKey($c, $fullKey) ? $fullKey : null,
+        ])->values()]);
     }
 
     public function lookupInvoices(Request $request): JsonResponse
@@ -269,6 +282,8 @@ class ReturnController extends Controller
         $search = trim((string) $request->input('q', ''));
         $like = $search !== '' ? '%'.addcslashes($search, '%_\\').'%' : null;
 
+        $crossBranch = $this->crossBranchInvoices($search, $customerId, (string) $request->input('customer_key', ''));
+
         $query = $this->eligibleSalesInvoicesBaseQuery()
             ->when($customerId !== null, fn ($q) => $q->where('customer_id', $customerId))
             ->when($like !== null, function ($q) use ($like): void {
@@ -289,7 +304,19 @@ class ReturnController extends Controller
 
         $invoices = $query->get()->map(fn (SalesInvoice $inv) => $this->returnInvoiceToArray($inv));
 
-        return response()->json(['invoices' => $invoices]);
+        $seen = $invoices->pluck('id')->all();
+        foreach ($crossBranch['invoices'] as $inv) {
+            if (in_array($inv->id, $seen, true)) {
+                continue;
+            }
+            $row = $this->returnInvoiceToArray($inv);
+            $row['cross_branch'] = true;
+            $row['lookup_key'] = $crossBranch['key'];
+            $row['option_label'] = '[Other branch] '.$row['option_label'];
+            $invoices->push($row);
+        }
+
+        return response()->json(['invoices' => $invoices->values()]);
     }
 
     public function create(): RedirectResponse
@@ -403,6 +430,9 @@ class ReturnController extends Controller
 
         $settlementBase = $service->refundSettlementBaseForReturnOrder($return);
         $settlementPreview = $service->calculateSettlementAmount($return, $data);
+        if ($settlementPreview > 0.009 && ! BranchAccess::canAccess($request->user(), (int) $return->branch_id)) {
+            return back()->withErrors(['refund_percentage' => 'Refunds on another branch\'s sale are settled by that branch or an admin. Resolve with "No refund" here, or ask them.'])->withInput();
+        }
         if ($settlementPreview > $settlementBase + 0.001) {
             return back()->withErrors([
                 'refund_percentage' => 'Settlement cannot exceed the refundable paid share ('.number_format($settlementBase, 2).').',
@@ -472,6 +502,7 @@ class ReturnController extends Controller
     ): RedirectResponse {
         $return = $this->returnInContext($return);
         $this->authorize('payRefund', $return);
+        $this->assertCanSettleMoney($return);
 
         $data = $request->validate([
             'pay_amount' => ['required', 'numeric', 'gt:0'],
@@ -515,6 +546,7 @@ class ReturnController extends Controller
     ): RedirectResponse {
         $return = $this->returnInContext($return);
         $this->authorize('rollback', $return);
+        $this->assertCanSettleMoney($return);
 
         $data = $request->validate([
             'rollback_notes' => ['nullable', 'string', 'max:2000'],
@@ -637,10 +669,87 @@ class ReturnController extends Controller
     }
 
     /**
+     * A complete phone (01XXXXXXXXX) or NID (10/13/17 digits), or null.
+     */
+    private function fullIdentifier(string $raw): ?string
+    {
+        return \App\Services\CustomerExposureService::normalizePhone($raw)
+            ?? \App\Services\CustomerExposureService::normalizeNid($raw);
+    }
+
+    private function customerMatchesKey(Customer $customer, string $key): bool
+    {
+        if ($key === (string) $customer->id_number) {
+            return true;
+        }
+
+        $phones = array_merge([(string) $customer->phone], is_array($customer->phone_numbers) ? $customer->phone_numbers : []);
+        foreach ($phones as $phone) {
+            if (\App\Services\CustomerExposureService::normalizePhone(is_string($phone) ? $phone : null) === $key) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Invoices from branches the user cannot normally see, reachable only with
+     * an exact invoice number or a complete phone / NID of the customer.
+     *
+     * @return array{key: ?string, invoices: \Illuminate\Support\Collection<int, SalesInvoice>}
+     */
+    private function crossBranchInvoices(string $search, ?int $customerId, string $customerKey): array
+    {
+        $empty = ['key' => null, 'invoices' => collect()];
+        $base = fn () => SalesInvoice::query()
+            ->whereIn('status', ['posted', 'active'])
+            ->with([
+                'customer:id,name',
+                'branch:id,code,name',
+                'lines' => fn ($q) => $q->orderBy('id')->with([
+                    'product:id,name,model_number',
+                    'saleLineSerials.serialItem:id,serial_number,manufacturer_serial',
+                ]),
+            ])
+            ->latest('invoice_date')
+            ->limit(20);
+
+        if ($search !== '') {
+            $exact = $base()->where('invoice_number', $search)->get();
+            if ($exact->isNotEmpty()) {
+                return ['key' => $search, 'invoices' => $exact];
+            }
+
+            $key = $this->fullIdentifier($search);
+            if ($key !== null) {
+                $ids = app(\App\Services\CustomerExposureService::class)->findByIdentifier($key, $key)->pluck('id');
+
+                return $ids->isEmpty() ? $empty : ['key' => $key, 'invoices' => $base()->whereIn('customer_id', $ids)->get()];
+            }
+        }
+
+        $customerKey = $this->fullIdentifier($customerKey);
+        if ($customerId !== null && $customerKey !== null) {
+            $customer = Customer::query()->find($customerId);
+            if ($customer && $this->customerMatchesKey($customer, $customerKey)) {
+                return ['key' => $customerKey, 'invoices' => $base()->where('customer_id', $customerId)->get()];
+            }
+        }
+
+        return $empty;
+    }
+
+    /**
      * @return array{sales_invoice_id: int, customer_id: int, branch_id: int, return_date: string, reason: ?string}
      */
     private function validatedReturnPayload(Request $request): array
     {
+        $crossBranch = $this->crossBranchPayload($request);
+        if ($crossBranch !== null) {
+            return $crossBranch;
+        }
+
         $locationIds = $this->accessibleLocationIds();
 
         $branchRules = ['required', 'integer', 'exists:locations,id'];
@@ -665,6 +774,70 @@ class ReturnController extends Controller
         ]);
     }
 
+    /**
+     * Return taken in at the user's branch for an invoice of another branch.
+     * The sale branch keeps the money side (branch_id); the goods go into
+     * the intake branch's stock (intake_branch_id).
+     *
+     * @return array<string, mixed>|null
+     */
+    private function crossBranchPayload(Request $request): ?array
+    {
+        $invoice = SalesInvoice::query()->with('customer')->find((int) $request->input('sales_invoice_id'));
+        $intakeId = (int) $request->input('branch_id');
+        if (! $invoice || $intakeId === (int) $invoice->branch_id || BranchAccess::canAccess($request->user(), (int) $invoice->branch_id)) {
+            return null;
+        }
+
+        $key = trim((string) $request->input('lookup_key', ''));
+        $keyOk = $key !== '' && (
+            $key === (string) $invoice->invoice_number
+            || ($invoice->customer && ($full = $this->fullIdentifier($key)) !== null && $this->customerMatchesKey($invoice->customer, $full))
+        );
+        if (! $keyOk) {
+            throw ValidationException::withMessages([
+                'sales_invoice_id' => 'Find another branch\'s invoice by its exact invoice number or the customer\'s full phone / NID number.',
+            ]);
+        }
+
+        $data = $request->validate([
+            'sales_invoice_id' => ['required', 'integer', Rule::exists('sales_invoices', 'id')->whereIn('status', ['posted', 'active'])],
+            'branch_id' => ['required', 'integer', Rule::in($this->accessibleLocationIds())],
+            'return_date' => ['required', 'date'],
+            'reason' => ['nullable', 'string'],
+        ]);
+
+        return [
+            'sales_invoice_id' => $invoice->id,
+            'customer_id' => $invoice->customer_id,
+            'branch_id' => (int) $invoice->branch_id,
+            'intake_branch_id' => (int) $data['branch_id'],
+            'return_date' => $data['return_date'],
+            'reason' => $data['reason'] ?? null,
+        ];
+    }
+
+    /**
+     * Refunds come from the sale branch's wallets, so only users of that
+     * branch (or all-branch users) may settle money on a cross-branch return.
+     */
+    private function assertCanSettleMoney(ReturnOrder $return): void
+    {
+        if (! BranchAccess::canAccess(auth()->user(), (int) $return->branch_id)) {
+            abort(403, 'This return belongs to another branch\'s sale. Its sale branch or an admin settles the refund.');
+        }
+    }
+
+    private function scopeReturnsToUser(Builder $query, Request $request): void
+    {
+        $allowed = BranchAccess::allowedIds($request->user());
+        if ($allowed === null) {
+            return;
+        }
+        $allowed = $allowed === [] ? [0] : $allowed;
+        $query->where(fn ($q) => $q->whereIn('branch_id', $allowed)->orWhereIn('intake_branch_id', $allowed));
+    }
+
     private function nextReturnNumber(string $returnDate): string
     {
         return $this->documentNumbers->next(
@@ -678,6 +851,10 @@ class ReturnController extends Controller
 
     private function returnInContext(ReturnOrder $return): ReturnOrder
     {
+        if ($return->intake_branch_id && in_array((int) $return->intake_branch_id, $this->accessibleLocationIds(), true)) {
+            return $return;
+        }
+
         return ReturnOrder::query()
             ->whereKey($return->id)
             ->tap(fn ($q) => $this->scopeContextBranch($q))
@@ -752,6 +929,8 @@ class ReturnController extends Controller
                         'sales_invoice_line_id' => $line->id,
                         'serial_item_id' => $serialId,
                         'qty' => null,
+                        'damaged' => in_array($serialId, array_map('intval', (array) ($payload['damaged_serials'] ?? [])), true),
+                        'note' => $payload['condition_note'] ?? null,
                     ];
                 }
             } else {
@@ -766,6 +945,8 @@ class ReturnController extends Controller
                         'sales_invoice_line_id' => $line->id,
                         'serial_item_id' => null,
                         'qty' => $qty,
+                        'damaged' => ($payload['condition'] ?? 'good') === 'damaged',
+                        'note' => $payload['condition_note'] ?? null,
                     ];
                 }
             }
@@ -785,8 +966,9 @@ class ReturnController extends Controller
                     'sales_invoice_line_id' => $row['sales_invoice_line_id'],
                     'serial_item_id' => $row['serial_item_id'],
                     'qty' => $row['qty'],
-                    'resolution' => 'restock',
-                    'condition_notes' => null,
+                    // "scrap" marks a damaged unit: it stays out of sellable stock.
+                    'resolution' => ! empty($row['damaged']) ? 'scrap' : 'restock',
+                    'condition_notes' => filled($row['note'] ?? null) ? mb_substr(trim((string) $row['note']), 0, 1000) : null,
                 ]);
             }
         });

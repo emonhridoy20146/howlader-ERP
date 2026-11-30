@@ -56,6 +56,8 @@
                     <option value="{{ $supplier->id }}" @selected((string) old('supplier_id', $goodsReceipt->supplier_id) === (string) $supplier->id)>{{ $supplier->name }}</option>
                 @endforeach
             </select>
+            <input type="hidden" id="supplier-locked-input" value="">
+            <p id="supplier-locked-hint" class="mt-1 hidden text-xs text-slate-500">Set from the selected PO.</p>
         </div>
 
         <div>
@@ -639,7 +641,28 @@
         applyQtyLimitsToAllRows();
     }
 
+    // With a PO picked, the supplier comes from the PO and cannot be changed.
+    // A disabled select is not submitted, so a hidden input carries the value.
+    const supplierLockedInput = document.getElementById('supplier-locked-input');
+    const supplierLockedHint = document.getElementById('supplier-locked-hint');
+    function syncSupplierLock() {
+        const selected = purchaseOrderSelect.options[purchaseOrderSelect.selectedIndex];
+        const locked = Boolean(selected && selected.value && selected.dataset.supplierId);
+        if (locked) {
+            supplierSelect.value = selected.dataset.supplierId;
+            supplierLockedInput.value = selected.dataset.supplierId;
+            supplierLockedInput.name = 'supplier_id';
+        } else {
+            supplierLockedInput.removeAttribute('name');
+        }
+        supplierSelect.disabled = locked;
+        supplierSelect.classList.toggle('bg-slate-100', locked);
+        supplierSelect.classList.toggle('cursor-not-allowed', locked);
+        supplierLockedHint.classList.toggle('hidden', !locked);
+    }
+
     purchaseOrderSelect.addEventListener('change', () => {
+        syncSupplierLock();
         const selected = purchaseOrderSelect.options[purchaseOrderSelect.selectedIndex];
         if (!selected || !selected.value) {
             applyProductCatalogToAllRows();
@@ -669,6 +692,7 @@
     }
 
     filterPurchaseOrders();
+    syncSupplierLock();
 
     form.addEventListener('submit', (event) => {
         const serials = [];

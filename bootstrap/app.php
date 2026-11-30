@@ -15,6 +15,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'active-user' => \App\Http\Middleware\EnsureUserIsActive::class,
             'permission' => \App\Http\Middleware\EnsureUserHasPermission::class,
             'route-access' => \App\Http\Middleware\AuthorizeRouteAccess::class,
+            'branch-documents' => \App\Http\Middleware\EnsureBranchDocumentAccess::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

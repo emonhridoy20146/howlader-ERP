@@ -26,24 +26,15 @@
 <form method="get" action="{{ route('sales.invoices.index') }}" class="flex flex-col gap-4">
 	<div class="flex flex-col gap-4">
 		<input type="text" name="q" value="{{ $filters['q'] ?? '' }}" placeholder="Search invoice / customer / phone" class="rounded-lg border border-slate-300 px-3 py-2 text-sm ">
-		<select name="status" class="rounded-lg border border-slate-300 px-3 py-2 text-sm ">
-			<option value="">All status</option>
-			@foreach(['draft','active','posted','cancelled','returned'] as $status)
-				<option value="{{ $status }}" @selected(($filters['status'] ?? '') === $status)>{{ ucfirst(str_replace('_', ' ', $status)) }}</option>
-			@endforeach
-		</select>
-		<select name="payment_status" class="rounded-lg border border-slate-300 px-3 py-2 text-sm ">
-			<option value="">All payment status</option>
-			@foreach(['unpaid','partial','paid'] as $paymentStatus)
-				<option value="{{ $paymentStatus }}" @selected(($filters['payment_status'] ?? '') === $paymentStatus)>{{ ucfirst(str_replace('_', ' ', $paymentStatus)) }}</option>
-			@endforeach
-		</select>
-		<select name="sale_type" class="rounded-lg border border-slate-300 px-3 py-2 text-sm ">
-			<option value="">All types</option>
-			@foreach(['default','credit','installment'] as $saleType)
-				<option value="{{ $saleType }}" @selected(($filters['sale_type'] ?? '') === $saleType)>{{ ucfirst($saleType) }}</option>
-			@endforeach
-		</select>
+		<x-multi-check-dropdown name="sale_type" label="Sale type" all-label="All sale types"
+			:options="['default' => 'Cash', 'credit' => 'Credit', 'installment' => 'Installment']"
+			:selected="(array) ($filters['sale_type'] ?? [])" />
+		<x-multi-check-dropdown name="payment_status" label="Payment status" all-label="All payment statuses"
+			:options="['unpaid' => 'Unpaid', 'partial' => 'Partial', 'paid' => 'Paid']"
+			:selected="(array) ($filters['payment_status'] ?? [])" />
+		<x-multi-check-dropdown name="status" label="Status" all-label="All statuses"
+			:options="['draft' => 'Draft', 'posted' => 'Posted', 'active' => 'Active', 'cancelled' => 'Cancelled', 'returned' => 'Returned']"
+			:selected="(array) ($filters['status'] ?? [])" />
 		<input type="date" name="date_from" value="{{ $filters['date_from'] ?? '' }}" class="rounded-lg border border-slate-300 px-3 py-2 text-sm ">
 		<input type="date" name="date_to" value="{{ $filters['date_to'] ?? '' }}" class="rounded-lg border border-slate-300 px-3 py-2 text-sm ">
 	</div>
@@ -126,6 +117,9 @@
 						<span class="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium {{ $typeBadge }}">
 							{{ ucfirst($invoice->sale_type) }}
 						</span>
+						@if ($invoice->khata_sl_no)
+							<div class="mt-1 whitespace-nowrap text-xs text-slate-500">Khata: <span class="font-medium text-slate-700">{{ $invoice->khata_sl_no }}</span></div>
+						@endif
 					</td>
 					<td class="px-2 py-3">
 						@php

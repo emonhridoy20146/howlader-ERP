@@ -51,7 +51,7 @@
                 @endcan
                 <a href="{{ route('purchase-orders.receipt', $purchaseOrder) }}" target="_blank" class="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-sm font-medium text-emerald-700 hover:bg-emerald-100">PO Receipt</a>
                 @can('delete', $purchaseOrder)
-                    @if ($purchaseOrder->status !== 'cancelled')
+                    @if ($purchaseOrder->status === 'draft')
                         <form action="{{ route('purchase-orders.destroy', $purchaseOrder) }}" method="post" class="inline" data-confirm="Delete this purchase order? This will also remove linked receipts and payment journal entries.">
                             @csrf
                             @method('DELETE')
@@ -59,18 +59,58 @@
                         </form>
                     @endif
                 @endcan
-                @can('update', $purchaseOrder)
-                    @if ($purchaseOrder->status !== 'cancelled')
+                @if ($purchaseOrder->status !== 'cancelled')
+                    @can('update', $purchaseOrder)
                         <a href="{{ route('purchase-orders.edit', $purchaseOrder) }}" class="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-sm font-medium text-blue-700 hover:bg-blue-100">{{ $purchaseOrder->status === 'draft' ? 'Edit draft' : 'Edit purchase order' }}</a>
+                    @endcan
+                    @can('manageAdditionalCost', \App\Models\PurchaseOrder::class)
                         <button type="button" @click="costDrawerOpen = true" class="rounded-lg border border-violet-200 bg-violet-50 px-3 py-1.5 text-sm font-medium text-violet-700 hover:bg-violet-100">Add cost</button>
-                        @if (! in_array($purchaseOrder->status, ['draft', 'cancelled'], true) && $amountDue > 0.009)
+                    @endcan
+                    @can('recordPayment', \App\Models\PurchaseOrder::class)
+                        @if ($purchaseOrder->status !== 'draft' && $amountDue > 0.009)
                             <button type="button" @click="paymentDrawerOpen = true" class="rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-slate-800">Register supplier payment</button>
                         @endif
-                        @if (! in_array($purchaseOrder->status, ['draft', 'cancelled'], true) && $supplierCredit > 0.009)
+                        @if ($purchaseOrder->status !== 'draft' && $supplierCredit > 0.009)
                             <button type="button" @click="refundDrawerOpen = true" class="rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 text-sm font-medium text-sky-800 hover:bg-sky-100">Refund excess to wallet</button>
                         @endif
+                    @endcan
+                    @if ($purchaseOrder->status === 'approved' && auth()->user()?->isAdmin())
+                        <form action="{{ route('purchase-orders.cancel', $purchaseOrder) }}" method="post" class="inline" data-confirm="Cancel this purchase order? Only possible while nothing is received or paid.">
+                            @csrf
+                            <button type="submit" class="rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-sm font-medium text-rose-700 hover:bg-rose-50">Cancel PO</button>
+                        </form>
                     @endif
-                @endcan
+                    @php
+                        $poReceivedQty = (int) $purchaseOrder->lines->sum('qty_received');
+                        $poPendingValue = round((float) $purchaseOrder->lines->sum(fn ($l) => max(0, (int) $l->qty_ordered - (int) $l->qty_received) * (float) $l->unit_cost), 2);
+                    @endphp
+                    @if (in_array($purchaseOrder->status, ['approved', 'partially_received'], true) && $poReceivedQty > 0 && $poPendingValue > 0.009 && auth()->user()?->isAdmin())
+                        <div x-data="{ open: false }" class="contents" @keydown.escape.window="open = false">
+                            <button type="button" @click="open = true; $nextTick(() => $refs.shortNote.focus())" class="rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-sm font-medium text-amber-800 hover:bg-amber-100">Close short</button>
+                            {{-- Modal, so the action row keeps its layout when this opens. --}}
+                            <div x-show="open" x-cloak x-transition.opacity.duration.150ms class="fixed inset-0 z-[90] flex items-start justify-center overflow-y-auto bg-slate-900/40 p-4 pt-24" @click.self="open = false" role="dialog" aria-modal="true" aria-labelledby="close-short-title">
+                                <form action="{{ route('purchase-orders.close-short', $purchaseOrder) }}" method="post" class="w-full max-w-md rounded-2xl bg-white shadow-2xl ring-1 ring-slate-200" data-confirm="Close this PO short? The bill becomes only the received items and Tk {{ number_format($poPendingValue, 2) }} is recorded as a claim from the supplier.">
+                                    @csrf
+                                    <div class="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+                                        <h2 id="close-short-title" class="text-base font-semibold text-slate-900">Close PO short</h2>
+                                        <button type="button" class="text-sm text-slate-500 hover:text-slate-800" @click="open = false">Close</button>
+                                    </div>
+                                    <div class="space-y-3 px-5 py-4 text-sm">
+                                        <p class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">Not received: <strong>Tk {{ number_format($poPendingValue, 2) }}</strong>. The bill drops to received items only; the missing value becomes a supplier claim. No more goods can be received on this PO.</p>
+                                        <div>
+                                            <label for="close-short-note" class="text-sm font-medium text-slate-700">Reason / supplier reference <span class="text-slate-400">(optional)</span></label>
+                                            <textarea x-ref="shortNote" id="close-short-note" name="note" rows="3" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></textarea>
+                                        </div>
+                                    </div>
+                                    <div class="flex justify-end gap-2 border-t border-slate-200 px-5 py-4">
+                                        <button type="button" class="rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700 hover:bg-slate-50" @click="open = false">Cancel</button>
+                                        <button type="submit" class="rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700">Confirm close short</button>
+                                    </div>
+                                </form>
+                            </div>
+                        </div>
+                    @endif
+                @endif
                 <button type="button" @click="historyDrawerOpen = true" class="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-800 hover:bg-slate-50">Change history</button>
             </div>
             @if ($purchaseOrder->notes)
@@ -215,7 +255,7 @@
                 </div>
             </div>
             @if (! in_array($purchaseOrder->status, ['draft', 'cancelled'], true))
-                @can('update', $purchaseOrder)
+                @can('recordPayment', \App\Models\PurchaseOrder::class)
                     <div class="mt-4 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-4">
                         @if ($amountDue <= 0.009)
                             @if ($supplierCredit > 0.009)
@@ -233,7 +273,68 @@
             @endif
         </section>
 
-        @can('update', $purchaseOrder)
+        @if ($purchaseOrder->shortfalls->isNotEmpty())
+            @php
+                $claimOpen = (float) $purchaseOrder->shortfalls->where('claim_status', 'open')->sum('short_value');
+                $claimTotal = (float) $purchaseOrder->shortfalls->sum('short_value');
+            @endphp
+            <section class="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-amber-200">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <h2 class="text-lg font-semibold text-slate-900">Short receipt · supplier claim</h2>
+                        <p class="text-sm text-slate-600">Closed short. Received bill: <strong>Tk {{ number_format((float) $purchaseOrder->total_amount, 2) }}</strong> · Paid: <strong>Tk {{ number_format($purchaseOrder->amountPaid(), 2) }}</strong> · Not received (claim): <strong class="text-amber-800">Tk {{ number_format($claimTotal, 2) }}</strong></p>
+                    </div>
+                    <span class="rounded-full px-3 py-1 text-xs font-semibold {{ $claimOpen > 0.009 ? 'bg-amber-100 text-amber-900' : 'bg-emerald-100 text-emerald-800' }}">{{ $claimOpen > 0.009 ? 'Open claim Tk '.number_format($claimOpen, 2) : 'Claim closed' }}</span>
+                </div>
+                <div class="mt-3 overflow-x-auto">
+                    <table class="min-w-full text-sm">
+                        <thead class="text-left text-xs uppercase tracking-wide text-slate-500">
+                            <tr>
+                                <th class="px-3 py-2">Product</th>
+                                <th class="px-3 py-2 text-right">Ordered</th>
+                                <th class="px-3 py-2 text-right">Received</th>
+                                <th class="px-3 py-2 text-right">Short</th>
+                                <th class="px-3 py-2 text-right">Claim value</th>
+                                <th class="px-3 py-2">Status</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100">
+                            @foreach ($purchaseOrder->shortfalls as $sf)
+                                <tr>
+                                    <td class="px-3 py-2">{{ $sf->product?->name ?? '—' }}</td>
+                                    <td class="px-3 py-2 text-right tabular-nums">{{ $sf->qty_ordered }}</td>
+                                    <td class="px-3 py-2 text-right tabular-nums">{{ $sf->qty_received }}</td>
+                                    <td class="px-3 py-2 text-right tabular-nums font-semibold text-amber-800">{{ $sf->qty_short }}</td>
+                                    <td class="px-3 py-2 text-right tabular-nums">{{ number_format((float) $sf->short_value, 2) }}</td>
+                                    <td class="px-3 py-2">
+                                        @if (auth()->user()?->isAdmin())
+                                            <form method="post" action="{{ route('purchase-orders.shortfalls.update', [$purchaseOrder, $sf]) }}" class="flex flex-wrap items-center gap-1">
+                                                @csrf
+                                                @method('PATCH')
+                                                <select name="claim_status" class="rounded-md border border-slate-300 px-2 py-1 text-xs">
+                                                    <option value="open" @selected($sf->claim_status === 'open')>Open</option>
+                                                    <option value="settled" @selected($sf->claim_status === 'settled')>Settled by supplier</option>
+                                                    <option value="waived" @selected($sf->claim_status === 'waived')>Waived</option>
+                                                </select>
+                                                <input type="text" name="settled_note" value="{{ $sf->settled_note }}" placeholder="Note" class="w-32 rounded-md border border-slate-300 px-2 py-1 text-xs">
+                                                <button type="submit" class="rounded-md border border-slate-300 px-2 py-1 text-xs font-medium hover:bg-slate-50">Save</button>
+                                            </form>
+                                        @else
+                                            {{ ucfirst($sf->claim_status) }}
+                                        @endif
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+                @if ($purchaseOrder->shortfalls->first()?->note)
+                    <p class="mt-2 text-xs text-slate-500">Note: {{ $purchaseOrder->shortfalls->first()->note }}</p>
+                @endif
+            </section>
+        @endif
+
+        @can('manageAdditionalCost', \App\Models\PurchaseOrder::class)
             @if ($purchaseOrder->status !== 'cancelled')
                 <div x-cloak x-show="costDrawerOpen" class="fixed inset-0 z-40" x-transition.opacity>
                     <button type="button" @click="costDrawerOpen = false" class="absolute inset-0 bg-slate-900/40" aria-label="Close"></button>
@@ -342,7 +443,7 @@
         </div>
 
         @if (! in_array($purchaseOrder->status, ['draft', 'cancelled'], true))
-            @can('update', $purchaseOrder)
+            @can('recordPayment', \App\Models\PurchaseOrder::class)
                 <div x-cloak x-show="paymentDrawerOpen" class="fixed inset-0 z-40" x-transition.opacity>
                     <button type="button" @click="paymentDrawerOpen = false" class="absolute inset-0 bg-slate-900/40" aria-label="Close"></button>
                     <div class="absolute inset-y-0 right-0 flex w-full max-w-md flex-col overflow-hidden bg-white shadow-2xl">

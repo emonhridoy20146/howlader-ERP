@@ -48,6 +48,52 @@ class InvoicePaymentMethodChangeTest extends TestCase
         ]);
     }
 
+    public function test_payment_amount_can_be_corrected_in_place(): void
+    {
+        [$user, $invoice, , , $payment] = $this->seedPostedInvoiceWithPayment();
+        $invoice->customer->update(['outstanding_balance' => 500]);
+
+        $this->actingAs($user)
+            ->patch(route('sales.invoices.payments.update-amount', [$invoice, $payment]), ['amount' => 450])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $payment->refresh();
+        $invoice->refresh();
+        $this->assertSame('PAY-PM-001', $payment->payment_number);
+        $this->assertEqualsWithDelta(450, (float) $payment->amount, 0.001);
+        $this->assertEqualsWithDelta(450, (float) PaymentAllocation::query()->where('payment_id', $payment->id)->value('allocated_amount'), 0.001);
+        $this->assertEqualsWithDelta(450, (float) $invoice->amount_paid, 0.001);
+        $this->assertEqualsWithDelta(550, (float) $invoice->amount_due, 0.001);
+        $this->assertSame('partial', $invoice->payment_status);
+        $this->assertEqualsWithDelta(550, (float) $invoice->customer->fresh()->outstanding_balance, 0.001);
+        $this->assertDatabaseHas('journal_entries', ['source' => 'sales_payment', 'reference_type' => Payment::class, 'reference_id' => $payment->id]);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'sales_invoice.payment_amount_changed', 'entity_id' => $invoice->id]);
+    }
+
+    public function test_payment_amount_cannot_exceed_invoice_due(): void
+    {
+        [$user, $invoice, , , $payment] = $this->seedPostedInvoiceWithPayment();
+
+        $this->actingAs($user)
+            ->patch(route('sales.invoices.payments.update-amount', [$invoice, $payment]), ['amount' => 1200])
+            ->assertSessionHasErrors('payment');
+
+        $this->assertEqualsWithDelta(500, (float) $payment->fresh()->amount, 0.001);
+    }
+
+    public function test_payment_amount_edit_is_blocked_on_installment_invoices(): void
+    {
+        [$user, $invoice, , , $payment] = $this->seedPostedInvoiceWithPayment();
+        $invoice->update(['sale_type' => 'installment']);
+
+        $this->actingAs($user)
+            ->patch(route('sales.invoices.payments.update-amount', [$invoice, $payment]), ['amount' => 400])
+            ->assertSessionHasErrors('payment');
+
+        $this->assertEqualsWithDelta(500, (float) $payment->fresh()->amount, 0.001);
+    }
+
     /**
      * @return array{0: User, 1: SalesInvoice, 2: PaymentMethod, 3: PaymentMethod, 4: Payment, 5: Wallet}
      */

@@ -40,6 +40,11 @@ class PurchaseOrder extends Model
         return $this->hasMany(PurchaseOrderLine::class);
     }
 
+    public function shortfalls(): HasMany
+    {
+        return $this->hasMany(PurchaseOrderShortfall::class);
+    }
+
     public function payments(): HasMany
     {
         return $this->hasMany(PurchaseOrderPayment::class);

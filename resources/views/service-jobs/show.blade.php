@@ -90,8 +90,14 @@
 			</div>
 			<div>
 				<dt class="text-xs text-slate-500">Product</dt>
-				<dd class="mt-1 text-slate-900">{{ $job->serialItem?->product?->name ?? '—' }}</dd>
+				<dd class="mt-1 text-slate-900">{{ $job->productName() ?? '—' }}</dd>
 			</div>
+			@if ($job->salesInvoiceLine?->salesInvoice)
+				<div>
+					<dt class="text-xs text-slate-500">Sold on invoice</dt>
+					<dd class="mt-1 text-slate-900">{{ $job->salesInvoiceLine->salesInvoice->invoice_number }} · {{ $job->salesInvoiceLine->salesInvoice->invoice_date?->toDateString() }}</dd>
+				</div>
+			@endif
 			<div>
 				<dt class="text-xs text-slate-500">SKU</dt>
 				<dd class="mt-1 font-mono text-xs text-slate-700">{{ $job->serialItem?->product?->sku ?? '—' }}</dd>
@@ -115,6 +121,25 @@
 		<div>
 			<h3 class="text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">Work done</h3>
 			<p class="mt-2 whitespace-pre-wrap text-sm text-slate-800">{{ $job->work_done }}</p>
+		</div>
+	@endif
+	@if (($statusHistory ?? collect())->isNotEmpty())
+		<div>
+			<h3 class="text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">Status history</h3>
+			<ol class="mt-2 space-y-1 text-sm text-slate-700">
+				@foreach ($statusHistory as $h)
+					@php $who = $historyUsers->get((int) $h->actor_user_id); @endphp
+					<li>
+						<span class="text-slate-500">{{ $h->created_at?->format('M j, Y g:i A') }}</span> ·
+						@if ($h->action === 'service_job.created')
+							Created as <strong>{{ str_replace('_', ' ', $h->after_snapshot['status'] ?? '') }}</strong>
+						@else
+							{{ str_replace('_', ' ', $h->before_snapshot['status'] ?? '') }} → <strong>{{ str_replace('_', ' ', $h->after_snapshot['status'] ?? '') }}</strong>
+						@endif
+						<span class="text-slate-500">by {{ $who ? ($who->full_name ?: $who->name) : 'System' }}</span>
+					</li>
+				@endforeach
+			</ol>
 		</div>
 	@endif
 </div>

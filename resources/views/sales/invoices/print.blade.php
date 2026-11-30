@@ -3,7 +3,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Invoice {{ $invoice->invoice_number ?? '#'.$invoice->id }}</title>
+    @php
+        // The browser uses the title as the "Save as PDF" file name; drop characters
+        // file names cannot hold so the customer name survives intact.
+        $printFileCustomer = trim(preg_replace('/\s+/', ' ', preg_replace('/[\\\\\/:*?"<>|]+/', ' ', (string) ($invoice->customer?->name ?? ''))));
+    @endphp
+    <title>Invoice {{ $invoice->invoice_number ?? '#'.$invoice->id }}@if ($printFileCustomer !== '') - {{ $printFileCustomer }}@endif</title>
     <style>
 		* { box-sizing: border-box; }
 		body {
@@ -281,6 +286,9 @@
 				<div class="meta-side">
 					<div class="k">{{ $invoice->invoice_date?->format('d/m/Y') }}</div>
 					<div class="k">{{ $invoice->invoice_number ?? '#'.$invoice->id }}</div>
+					@if ($invoice->khata_sl_no)
+						<div class="k">Khata SL No.: {{ $invoice->khata_sl_no }}</div>
+					@endif
 					<div class="status-stamp">{{ strtoupper(str_replace('_', ' ', $invoice->payment_status)) }}</div>
 				</div>
 			</div>

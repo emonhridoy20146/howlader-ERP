@@ -63,6 +63,27 @@ class GoodsReceiptPendingQtyValidationTest extends TestCase
         $this->assertDatabaseCount('goods_receipts', 1);
     }
 
+    public function test_store_rejects_receipt_against_unapproved_purchase_order(): void
+    {
+        [$user, $purchaseOrder, $product] = $this->seedPurchaseOrderWithPendingQty(5);
+
+        foreach (['draft', 'cancelled'] as $status) {
+            $purchaseOrder->update(['status' => $status]);
+
+            $this->actingAs($user)->post(route('goods-receipts.store'), [
+                'purchase_order_id' => $purchaseOrder->id,
+                'supplier_id' => $purchaseOrder->supplier_id,
+                'location_id' => $purchaseOrder->destination_location_id,
+                'received_at' => now()->toDateString(),
+                'lines' => [
+                    ['product_id' => $product->id, 'qty_received' => 1, 'unit_cost' => 100, 'serial_mode' => 'auto'],
+                ],
+            ])->assertSessionHasErrors('purchase_order_id');
+        }
+
+        $this->assertDatabaseCount('goods_receipts', 0);
+    }
+
     /**
      * @return array{0: User, 1: PurchaseOrder, 2: Product}
      */

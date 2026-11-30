@@ -15,6 +15,8 @@ class UserImpersonationController extends Controller
         $admin = $request->user();
         abort_unless($admin && UserImpersonation::canImpersonate($admin, $user), 403);
 
+        app(\App\Services\AuditLogger::class)->record('user.impersonation_started', $user, null, ['admin_id' => (int) $admin->id, 'target' => $user->displayName()]);
+
         $request->session()->put(UserImpersonation::SESSION_KEY, (int) $admin->id);
         Auth::login($user);
         $request->session()->regenerate();
@@ -29,6 +31,11 @@ class UserImpersonationController extends Controller
         $adminId = UserImpersonation::impersonatorId();
         if ($adminId === null) {
             return redirect()->route('dashboard');
+        }
+
+        $impersonated = $request->user();
+        if ($impersonated) {
+            app(\App\Services\AuditLogger::class)->record('user.impersonation_ended', $impersonated, null, ['admin_id' => (int) $adminId]);
         }
 
         $request->session()->forget(UserImpersonation::SESSION_KEY);

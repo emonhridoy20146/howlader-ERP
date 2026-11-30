@@ -17,8 +17,20 @@
                     @elseif ($type === 'customer')
                         <a href="{{ route('customers.show', $item) }}" class="flex flex-col gap-0.5 px-4 py-3 text-sm hover:bg-slate-50 sm:flex-row sm:items-center sm:justify-between">
                             <span class="font-medium text-slate-900">{{ $item->name }}</span>
-                            <span class="text-slate-500">{{ $item->customer_code ?? '—' }}@if ($item->phone) · {{ $item->phone }} @endif</span>
+                            <span class="text-slate-500">{{ $item->phone ?: '—' }}</span>
                         </a>
+                        @if ($item->due_summary)
+                            <p class="px-4 pb-2 text-xs font-medium {{ $item->has_overdue ? 'text-rose-600' : 'text-amber-700' }}">{{ $item->due_summary }}</p>
+                        @endif
+                        @if (collect($item->search_invoices ?? [])->isNotEmpty())
+                            <div class="mx-4 mb-3 space-y-1 border-l-2 border-slate-200 pl-3">
+                                @foreach ($item->search_invoices as $inv)
+                                    <a href="{{ route('sales.invoices.show', $inv) }}" class="block rounded px-2 py-1.5 text-xs hover:bg-slate-50">
+                                        @include('search._invoice_row', ['row' => \App\Services\GlobalSearchService::invoiceRow($inv)])
+                                    </a>
+                                @endforeach
+                            </div>
+                        @endif
                         @can('view-customer-risk')
                             <a href="{{ route('customers.risk', $item) }}" class="flex items-center gap-2 px-4 pb-3 text-xs font-medium text-indigo-700 hover:underline">
                                 Risk profile: {{ $item->name }} <x-risk-grade-badge :snapshot="$item->riskSnapshot" />
@@ -36,9 +48,14 @@
                             <span class="text-slate-500">{{ $item->code ?? '' }}</span>
                         </a>
                     @elseif ($type === 'invoice')
-                        <a href="{{ route('sales.invoices.show', $item) }}" class="flex flex-col gap-0.5 px-4 py-3 text-sm hover:bg-slate-50 sm:flex-row sm:items-center sm:justify-between">
-                            <span class="font-medium text-slate-900">{{ $item->invoice_number }}</span>
-                            <span class="text-slate-500">{{ $item->customer?->name ?? '—' }} · {{ $item->invoice_date?->format('M j, Y') }}</span>
+                        <a href="{{ route('sales.invoices.show', $item) }}" class="block px-4 py-3 text-sm hover:bg-slate-50">
+                            <span class="flex flex-col gap-0.5 sm:flex-row sm:items-center sm:justify-between">
+                                <span class="font-medium text-slate-900">{{ $item->invoice_number }}</span>
+                                <span class="text-slate-500">{{ $item->customer?->name ?? '—' }} · {{ $item->invoice_date?->format('M j, Y') }}</span>
+                            </span>
+                            <span class="mt-1 block text-xs">
+                                @include('search._invoice_row', ['row' => \App\Services\GlobalSearchService::invoiceRow($item), 'showNumber' => false])
+                            </span>
                         </a>
                     @elseif ($type === 'installment')
                         <a href="{{ route('installments.show', $item) }}" class="flex flex-col gap-0.5 px-4 py-3 text-sm hover:bg-slate-50 sm:flex-row sm:items-center sm:justify-between">

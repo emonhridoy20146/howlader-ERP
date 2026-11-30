@@ -65,7 +65,7 @@ class ReturnResolutionService
                 ->lockForUpdate()
                 ->findOrFail($locked->sales_invoice_id);
 
-            $this->restockFromReturnLines($locked, $invoice, (int) $locked->branch_id, $actorUserId);
+            $this->restockFromReturnLines($locked, $invoice, $locked->stockLocationId(), $actorUserId);
 
             $lineValueBase = $this->refundBaseFromReturnLines($locked);
             $settlementBase = $this->refundSettlementBaseFromPaidShare($lineValueBase, $invoice);
@@ -364,6 +364,10 @@ class ReturnResolutionService
                     'reference_id' => $locked->id,
                     'actor_user_id' => $actorUserId,
                 ]);
+
+                if ($returnLine->isDamaged()) {
+                    $this->markDamaged($locked, (int) $line->product_id, $serial, 1, $locationId, $actorUserId);
+                }
             } else {
                 $qty = (int) $returnLine->qty;
                 if ($qty <= 0) {
@@ -400,6 +404,10 @@ class ReturnResolutionService
                             'reference_id' => $locked->id,
                             'actor_user_id' => $actorUserId,
                         ]);
+
+                        if ($returnLine->isDamaged()) {
+                            $this->markDamaged($locked, (int) $line->product_id, $serial, 1, $locationId, $actorUserId);
+                        }
                     }
                 } else {
                     StockLedger::create([
@@ -414,11 +422,40 @@ class ReturnResolutionService
                         'reference_id' => $locked->id,
                         'actor_user_id' => $actorUserId,
                     ]);
+
+                    if ($returnLine->isDamaged()) {
+                        $this->markDamaged($locked, (int) $line->product_id, null, $qty, $locationId, $actorUserId);
+                    }
                 }
             }
 
             $this->inventoryBalanceService->recalculate((int) $line->product_id, $locationId);
         }
+    }
+
+    /**
+     * A damaged unit comes back into the branch's books and leaves sellable
+     * stock straight away: damage_out keeps on-hand correct, and the serial
+     * stays at the branch with status "damaged" for the damaged-goods report.
+     */
+    private function markDamaged(ReturnOrder $locked, int $productId, ?SerialItem $serial, int $qty, int $locationId, int $actorUserId): void
+    {
+        if ($serial) {
+            $serial->update(['status' => 'damaged']);
+        }
+
+        StockLedger::create([
+            'event_time' => now(),
+            'product_id' => $productId,
+            'serial_item_id' => $serial?->id,
+            'location_id' => $locationId,
+            'movement_type' => 'damage_out',
+            'quantity_delta' => -$qty,
+            'unit_cost' => $serial?->purchase_cost,
+            'reference_type' => 'ReturnOrder',
+            'reference_id' => $locked->id,
+            'actor_user_id' => $actorUserId,
+        ]);
     }
 
     private function nextInternalSerialCode(): string

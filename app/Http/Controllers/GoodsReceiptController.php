@@ -12,6 +12,7 @@ use App\Models\PurchaseOrder;
 use App\Models\SerialItem;
 use App\Models\Supplier;
 use App\Services\DocumentNumberGenerator;
+use App\Services\AuditLogger;
 use App\Services\GoodsReceiptPostingService;
 use App\Support\SerialLabelBarcode;
 use Illuminate\Database\Eloquent\Builder;
@@ -23,6 +24,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use Throwable;
 
 class GoodsReceiptController extends Controller
 {
@@ -220,6 +222,8 @@ class GoodsReceiptController extends Controller
 
     public function edit(GoodsReceipt $goodsReceipt): View|RedirectResponse
     {
+        $this->authorize('update', $goodsReceipt);
+
         if ($goodsReceipt->status !== 'draft') {
             return redirect()->route('goods-receipts.index')->with('status', 'Only draft goods receipts can be edited.');
         }
@@ -303,6 +307,13 @@ class GoodsReceiptController extends Controller
 
         if (! empty($data['purchase_order_id'])) {
             $purchaseOrder = PurchaseOrder::findOrFail($data['purchase_order_id']);
+
+            // Only an approved PO can be received against; drafts wait for admin approval.
+            if (! in_array($purchaseOrder->status, ['approved', 'partially_received'], true)) {
+                throw ValidationException::withMessages([
+                    'purchase_order_id' => 'Goods can be received only against an approved purchase order.',
+                ]);
+            }
 
             if (! $this->purchaseOrderHasPendingItems($purchaseOrder)) {
                 throw ValidationException::withMessages([
@@ -446,6 +457,8 @@ class GoodsReceiptController extends Controller
 
     public function update(Request $request, GoodsReceipt $goodsReceipt): RedirectResponse
     {
+        $this->authorize('update', $goodsReceipt);
+
         if ($goodsReceipt->status !== 'draft') {
             return redirect()->route('goods-receipts.index')->with('status', 'Only draft goods receipts can be edited.');
         }
@@ -498,6 +511,13 @@ class GoodsReceiptController extends Controller
 
         if (! empty($data['purchase_order_id'])) {
             $purchaseOrder = PurchaseOrder::findOrFail($data['purchase_order_id']);
+
+            // Only an approved PO can be received against; drafts wait for admin approval.
+            if (! in_array($purchaseOrder->status, ['approved', 'partially_received'], true)) {
+                throw ValidationException::withMessages([
+                    'purchase_order_id' => 'Goods can be received only against an approved purchase order.',
+                ]);
+            }
 
             if (! $this->purchaseOrderHasPendingItems($purchaseOrder)) {
                 throw ValidationException::withMessages([
@@ -653,10 +673,14 @@ class GoodsReceiptController extends Controller
         return redirect()->route('goods-receipts.index')->with('status', 'Goods receipt deleted.');
     }
 
-    public function post(GoodsReceipt $grn, GoodsReceiptPostingService $service): RedirectResponse
+    public function post(GoodsReceipt $grn, GoodsReceiptPostingService $service, AuditLogger $audit): RedirectResponse
     {
+        // Stock enters only when an approver (goods-receipt.post) posts the receipt.
+        $this->authorize('post', $grn);
+
         try {
             $service->post($grn, auth()->id());
+            $audit->record('goods_receipt.posted', $grn, ['status' => 'draft'], ['status' => 'posted', 'grn_number' => $grn->grn_number]);
         } catch (InvalidStateException) {
             return back()->with('grn_post_error_popup', [
                 'title' => 'Unable to post this Goods Receipt',

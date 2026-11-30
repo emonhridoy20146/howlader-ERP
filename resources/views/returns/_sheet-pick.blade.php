@@ -42,6 +42,8 @@
 			autocomplete="off"
 		>
 		<input type="hidden" name="sales_invoice_id" x-model="pick.sales_invoice_id" required>
+		<input type="hidden" name="lookup_key" x-model="pick.lookup_key">
+		<p class="text-[11px] text-slate-500">Another branch's invoice: type its exact invoice number, or pick the customer by full phone / NID.</p>
 		<ul
 			x-show="pick.invoiceOpen && pick.invoiceResults.length"
 			x-cloak
@@ -67,7 +69,8 @@
 				<option value="{{ $loc->id }}">{{ $loc->name }}</option>
 			@endforeach
 		</select>
-		<p class="text-xs text-slate-500">Filled from the invoice when you pick one; you can change it if needed.</p>
+		<p class="text-xs text-slate-500" x-show="!pick.crossBranch">Filled from the invoice when you pick one; you can change it if needed.</p>
+		<p class="rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-800" x-show="pick.crossBranch" x-cloak>Invoice from another branch. Goods are taken in at the branch selected here; any refund is settled by the sale branch or an admin.</p>
 		@error('branch_id')<p class="mt-1 text-xs text-rose-600">{{ $message }}</p>@enderror
 	</div>
 

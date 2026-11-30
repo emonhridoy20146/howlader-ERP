@@ -33,4 +33,12 @@ class ReturnLine extends Model
     {
         return $this->belongsTo(SerialItem::class);
     }
+
+    /**
+     * "scrap" is the stored value for a unit taken back as damaged.
+     */
+    public function isDamaged(): bool
+    {
+        return $this->resolution === 'scrap';
+    }
 }

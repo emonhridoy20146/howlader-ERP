@@ -25,7 +25,21 @@
                     <p>Status: <span class="font-semibold text-slate-900">{{ ucfirst($goodsReceipt->status) }}</span></p>
                     <p>Received: <span class="font-semibold text-slate-900">{{ $goodsReceipt->received_at }}</span></p>
                     <p>Delivery Note: <span class="font-semibold text-slate-900">{{ $goodsReceipt->delivery_note_ref ?? '-' }}</span></p>
+                    @if ($goodsReceipt->status === 'draft')
+                        <p class="mt-2 text-xs font-medium text-amber-700">Awaiting approval. Items enter stock only after an approver posts this receipt.</p>
+                    @endif
                     <p class="mt-3 flex flex-wrap items-center justify-end gap-2">
+                        @if ($goodsReceipt->status === 'draft')
+                            @can('update', $goodsReceipt)
+                                <a href="{{ route('goods-receipts.edit', $goodsReceipt) }}" class="inline-flex rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100">Edit</a>
+                            @endcan
+                            @can('post', $goodsReceipt)
+                                <form action="{{ route('goods-receipts.post', $goodsReceipt) }}" method="post" class="inline" data-confirm="Approve this goods receipt and add its items to stock?">
+                                    @csrf
+                                    <button type="submit" class="inline-flex rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700">Approve &amp; post</button>
+                                </form>
+                            @endcan
+                        @endif
                         @can('delete', $goodsReceipt)
                             <form action="{{ route('goods-receipts.destroy', $goodsReceipt) }}" method="post" class="inline" data-confirm="Delete this goods receipt? Posted stock/journal effects will be rolled back first.">
                                 @csrf

@@ -45,7 +45,7 @@ class StockSummaryExport implements FromCollection, WithEvents, WithHeadings, Wi
                 (int) $row->reserved_qty,
                 (int) $row->available_qty,
                 round((float) ($row->total_stock_value ?? 0), 2),
-                round((float) ($row->value_at_cost ?? 0), 2),
+                $this->canSeeCost() ? round((float) ($row->value_at_cost ?? 0), 2) : '',
             ];
         });
 
@@ -63,7 +63,7 @@ class StockSummaryExport implements FromCollection, WithEvents, WithHeadings, Wi
             (int) ($this->kpis['reserved'] ?? 0),
             (int) ($this->kpis['available'] ?? 0),
             round((float) ($this->kpis['total_stock_value'] ?? 0), 2),
-            round((float) ($this->kpis['value_at_cost'] ?? 0), 2),
+            $this->canSeeCost() ? round((float) ($this->kpis['value_at_cost'] ?? 0), 2) : '',
         ]);
 
         return $output;
@@ -101,5 +101,10 @@ class StockSummaryExport implements FromCollection, WithEvents, WithHeadings, Wi
             'reportTitle' => $this->reportTitle,
             'subtitle' => $this->subtitle,
         ];
+    }
+
+    private function canSeeCost(): bool
+    {
+        return (bool) auth()->user()?->can('view-product-purchase-price');
     }
 }

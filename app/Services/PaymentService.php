@@ -440,6 +440,157 @@ class PaymentService
     }
 
     /**
+     * Correct the amount of an inbound payment in place. The payment keeps its
+     * id, number, date and method; invoice totals, the AR ledger, the customer
+     * balance and the wallet journal move by the difference.
+     * Not available for installment invoices (schedule slices would need to be
+     * re-spread) or for historical / backfilled payments.
+     */
+    public function changePaymentAmount(
+        SalesInvoice $invoice,
+        Payment $payment,
+        float $newCashAmount,
+        int $actorUserId,
+        bool $allowPartialCashSale = false,
+    ): void {
+        DB::transaction(function () use ($invoice, $payment, $newCashAmount, $actorUserId, $allowPartialCashSale): void {
+            $invoice = SalesInvoice::query()->lockForUpdate()->findOrFail($invoice->id);
+            $payment = Payment::query()->lockForUpdate()->findOrFail($payment->id);
+
+            if (! in_array($invoice->status, ['posted', 'active'], true)) {
+                throw new InvalidStateException('Payment amount can only be changed on posted or active invoices.');
+            }
+
+            if ($invoice->sale_type === 'installment') {
+                throw new InvalidStateException('Payment amount cannot be edited on installment invoices. Remove the payment and record it again.');
+            }
+
+            if ((int) $payment->customer_id !== (int) $invoice->customer_id || $payment->direction !== 'inbound') {
+                throw new InvalidStateException('Payment does not belong to this invoice.');
+            }
+
+            $allocation = PaymentAllocation::query()
+                ->where('payment_id', $payment->id)
+                ->where('sales_invoice_id', $invoice->id)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $allocation) {
+                throw new InvalidStateException('Payment is not allocated to this invoice.');
+            }
+
+            if (PaymentAllocation::query()->where('payment_id', $payment->id)->where('id', '!=', $allocation->id)->exists()) {
+                throw new InvalidStateException('Payments split across invoices cannot be edited.');
+            }
+
+            if (ReturnRefundAllocation::query()->where('payment_id', $payment->id)->exists()) {
+                throw new InvalidStateException('Cannot edit a payment linked to a return or refund.');
+            }
+
+            if ($payment->skipsWalletGl() || $payment->isHistoricalPayment() || $payment->isPaymentBackfill()) {
+                throw new InvalidStateException('Historical or backfilled payments cannot be edited.');
+            }
+
+            if (InstallmentPaymentAllocation::query()->where('payment_id', $payment->id)->exists()) {
+                throw new InvalidStateException('This payment is linked to installment schedules and cannot be edited.');
+            }
+
+            $oldCash = round((float) $payment->amount, 2);
+            $newCash = round(max(0, $newCashAmount), 2);
+            if ($newCash <= 0) {
+                throw new InvalidStateException('Amount must be greater than zero. Use Remove to delete the payment.');
+            }
+            if (abs($newCash - $oldCash) < 0.005) {
+                return;
+            }
+
+            $discount = round((float) ($allocation->settlement_discount ?? 0), 2);
+            $delta = round($newCash - $oldCash, 2);
+            $grandTotal = round((float) $invoice->grand_total, 2);
+            $newPaid = round((float) $invoice->amount_paid + $delta, 2);
+            $newDue = round($grandTotal - $newPaid, 2);
+
+            if ($newDue < -0.009) {
+                throw new OverpaymentException('New amount exceeds the amount due on this invoice (max '.number_format($oldCash + (float) $invoice->amount_due, 2).').');
+            }
+            if ($newPaid < -0.009) {
+                throw new InvalidStateException('New amount would make the invoice paid amount invalid.');
+            }
+            if ($invoice->requiresFullPaymentOnCollection() && $newDue > 0.009 && ! $allowPartialCashSale) {
+                throw new InvalidStateException('Cash sales must stay fully paid. The amount cannot be reduced below the invoice total.');
+            }
+
+            $beforeSnapshot = [
+                'payment_id' => $payment->id,
+                'payment_number' => $payment->payment_number,
+                'cash_amount' => $oldCash,
+                'amount_paid' => $invoice->amount_paid,
+                'amount_due' => $invoice->amount_due,
+                'payment_status' => $invoice->payment_status,
+            ];
+
+            $payment->update(['amount' => $newCash]);
+            $allocation->update(['allocated_amount' => $newCash]);
+
+            AccountsReceivableLedger::query()
+                ->where('reference_id', $payment->id)
+                ->where(fn ($q) => $q->where('reference_type', Payment::class)->orWhere('reference_type', 'Payment'))
+                ->where('event_type', 'payment_allocated')
+                ->update(['amount_delta' => -round($newCash + $discount, 2)]);
+
+            Customer::where('id', $invoice->customer_id)->decrement('outstanding_balance', $delta);
+
+            $newDue = max(0, $newDue);
+            $invoice->update([
+                'amount_paid' => max(0, $newPaid),
+                'amount_due' => $newDue,
+                'payment_status' => match (true) {
+                    $newDue < 0.009 => 'paid',
+                    $newPaid < 0.009 => 'unpaid',
+                    default => 'partial',
+                },
+            ]);
+
+            // Re-post the wallet journal at the corrected amount (same payment, same date).
+            $this->deleteJournalEntriesByReference('sales_payment', Payment::class, $payment->id);
+            $freshPayment = $payment->fresh();
+            if ($freshPayment->payment_method_id) {
+                $posted = $this->journalService->postCustomerPaymentGl(
+                    (int) $invoice->branch_id,
+                    $newCash,
+                    (int) $freshPayment->payment_method_id,
+                    $freshPayment,
+                    $actorUserId,
+                    requireWallet: true,
+                );
+
+                if (! $posted) {
+                    throw new InvalidStateException('Could not post the corrected payment to the general ledger.');
+                }
+            }
+
+            $invoiceFresh = $invoice->fresh();
+
+            AuditLog::create([
+                'actor_user_id' => $actorUserId,
+                'action' => 'sales_invoice.payment_amount_changed',
+                'entity_type' => SalesInvoice::class,
+                'entity_id' => $invoice->id,
+                'before_snapshot' => $beforeSnapshot,
+                'after_snapshot' => [
+                    'payment_id' => $payment->id,
+                    'payment_number' => $payment->payment_number,
+                    'cash_amount' => $newCash,
+                    'amount_paid' => $invoiceFresh?->amount_paid,
+                    'amount_due' => $invoiceFresh?->amount_due,
+                    'payment_status' => $invoiceFresh?->payment_status,
+                ],
+                'ip_address' => request()->ip(),
+            ]);
+        });
+    }
+
+    /**
      * Remove an inbound payment allocation from an invoice (reverses AR, installment schedule slices, journals, deletes the Payment when it has no other links).
      */
     public function removeAllocationFromInvoice(

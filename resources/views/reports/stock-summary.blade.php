@@ -43,7 +43,9 @@
 		<x-status-card label="Reserved">{{ number_format($kpis['reserved']) }}</x-status-card>
 		<x-status-card label="Available">{{ number_format($kpis['available']) }}</x-status-card>
 		<x-status-card label="Total stock value">{{ number_format($kpis['total_stock_value'], 2) }}</x-status-card>
+		@can('view-product-purchase-price')
 		<x-status-card label="Value at cost">{{ number_format($kpis['value_at_cost'], 2) }}</x-status-card>
+		@endcan
 	</div>
 
 	<p class="text-xs text-slate-500">Products are listed by branch. A category filter includes every product in that category and its subcategories. Total stock value = on hand × default sale price. Value at cost = on hand × default purchase price.</p>

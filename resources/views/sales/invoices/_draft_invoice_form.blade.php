@@ -27,7 +27,7 @@
 @method('PUT')
 @endif
 
-<div class="mx-auto w-full max-w-6xl space-y-3 px-4 pb-6 pt-1 sm:px-6">
+<div class="mx-auto w-full max-w-[88rem] space-y-3 px-4 pb-6 pt-1 sm:px-6">
 @if ($draftFormMode === 'edit' && $editingInvoice)
 <div class="flex items-center justify-between">
 	<a href="{{ route('sales.invoices.show', $editingInvoice) }}" class="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-sm hover:bg-slate-50">
@@ -157,6 +157,12 @@
 	@if ($postedEditMode && $editingInvoice)
 		<div class="rounded-md border border-slate-200 bg-slate-50/80 p-3 text-sm text-slate-800">
 			<p><span class="font-semibold">Sale type:</span> {{ ucfirst((string) $editingInvoice->sale_type) }}</p>
+			@if (in_array($editingInvoice->sale_type, ['credit', 'installment'], true))
+				<div class="mt-3">
+					<label for="posted-khata-sl-no" class="text-xs font-semibold text-slate-700">Khata SL No.</label>
+					<input type="text" name="khata_sl_no" id="posted-khata-sl-no" maxlength="50" autocomplete="off" value="{{ old('khata_sl_no', $editingInvoice->khata_sl_no) }}" placeholder="Serial no. from the khata note" class="mt-0.5 w-full max-w-[16rem] rounded-md border border-slate-300 px-2 py-1.5 text-sm">
+				</div>
+			@endif
 			@if ($editingInvoice->sale_type === 'credit')
 				@php
 					$existingCreditDue = $editingInvoice->credit_due_date;
@@ -198,6 +204,12 @@
 					<div>
 						<label class="text-xs font-semibold text-slate-700">First due date</label>
 						<input type="date" name="installment_first_due_date" id="installment-first-due-date" value="{{ old('installment_first_due_date', $editingInvoice->installment_first_due_date?->toDateString()) }}" class="mt-0.5 w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm" required>
+						{{-- Same id as the drawer's checkbox on purpose: this one comes first in the DOM, so the existing
+						     installment-date-unlock JS (syncFirstDueDateMin + its change listener) targets it on this page. --}}
+						<label class="mt-1.5 flex cursor-pointer select-none items-center gap-2 rounded-md border border-rose-200 bg-rose-50 px-2 py-1.5">
+							<input type="checkbox" id="installment-date-unlock" class="rounded border-rose-300 text-rose-600 focus:ring-rose-500">
+							<span class="text-xs font-medium text-rose-700">⚠ Allow past / custom date (override restriction)</span>
+						</label>
 					</div>
 					<div>
 						<label class="text-xs font-semibold text-slate-700">Frequency</label>
@@ -316,53 +328,53 @@
 	<h3 class="mb-2 text-sm font-semibold text-slate-800">Summary</h3>
 	<div class="flex flex-wrap gap-2">
 		<div class="w-[76px] shrink-0 rounded border border-slate-100 bg-slate-50 px-2 py-1.5 sm:w-24 lg:w-28">
-			<p class="text-[10px] font-medium uppercase text-slate-500">Lines</p>
+			<p class="text-[11px] font-medium uppercase text-slate-500">Lines</p>
 			<p class="text-sm font-semibold text-slate-900 tabular-nums" id="summary-line-count">0</p>
 		</div>
 		<div class="w-[76px] shrink-0 rounded border border-slate-100 bg-slate-50 px-2 py-1.5 sm:w-24 lg:w-28">
-			<p class="text-[10px] font-medium uppercase text-slate-500">Qty</p>
+			<p class="text-[11px] font-medium uppercase text-slate-500">Qty</p>
 			<p class="text-sm font-semibold text-slate-900 tabular-nums" id="summary-total-qty">0</p>
 		</div>
 		<div class="min-w-[96px] flex-1 rounded border border-slate-100 bg-slate-50 px-2 py-1.5">
-			<p class="text-[10px] font-medium uppercase text-slate-500">Gross</p>
+			<p class="text-[11px] font-medium uppercase text-slate-500">Gross</p>
 			<p class="text-sm font-semibold text-slate-900 tabular-nums" id="summary-gross">0.00</p>
-			<p class="text-[10px] text-slate-500">before line disc.</p>
+			<p class="text-[11px] text-slate-500">before line disc.</p>
 		</div>
 		<div class="min-w-[96px] flex-1 rounded border border-slate-100 bg-slate-50 px-2 py-1.5">
-			<p class="text-[10px] font-medium uppercase text-slate-500">Line discounts</p>
+			<p class="text-[11px] font-medium uppercase text-slate-500">Line discounts</p>
 			<p class="text-sm font-semibold text-slate-900 tabular-nums" id="summary-line-discounts">0.00</p>
 		</div>
 		<div class="min-w-[96px] flex-1 rounded border border-slate-100 bg-slate-50 px-2 py-1.5">
-			<p class="text-[10px] font-medium uppercase text-slate-500">Service charges</p>
+			<p class="text-[11px] font-medium uppercase text-slate-500">Service charges</p>
 			<p class="text-sm font-semibold text-slate-900 tabular-nums" id="summary-service-charges">0.00</p>
-			<p class="text-[10px] text-slate-500">added to lines</p>
+			<p class="text-[11px] text-slate-500">added to lines</p>
 		</div>
 		<div class="min-w-[96px] flex-1 rounded border border-slate-100 bg-slate-50 px-2 py-1.5">
-			<p class="text-[10px] font-medium uppercase text-slate-500">Total</p>
+			<p class="text-[11px] font-medium uppercase text-slate-500">Total</p>
 			<p class="text-sm font-semibold text-slate-900 tabular-nums" id="summary-subtotal">0.00</p>
-			<p class="text-[10px] text-slate-500">after disc. + service</p>
+			<p class="text-[11px] text-slate-500">after disc. + service</p>
 		</div>
 		<div class="min-w-[96px] flex-1 rounded border border-slate-100 bg-slate-50 px-2 py-1.5">
-			<p class="text-[10px] font-medium uppercase text-slate-500">Advance</p>
+			<p class="text-[11px] font-medium uppercase text-slate-500">Advance</p>
 			<p class="text-sm font-semibold text-slate-900 tabular-nums" id="summary-advance">0.00</p>
 		</div>
 		@if($draftFormMode === 'edit' && $editingInvoice)
 		<div class="relative min-w-[160px] flex-[2] rounded border border-amber-100 bg-amber-50/90 px-2 py-1.5">
 			<div class="installment-discount-lock absolute inset-0 z-10 hidden cursor-not-allowed rounded" tabindex="0" role="note" aria-label="Installment sales do not support discounts."><span class="installment-discount-tip pointer-events-none absolute bottom-full left-0 z-50 mb-1 hidden w-60 rounded-md bg-slate-900 px-2.5 py-1.5 text-[11px] font-normal leading-snug text-white shadow-lg">Installment sales do not support discounts. The amount is fixed at 0 and the full price is spread across the installment plan.</span></div>
-			<label for="discount-total-input" class="text-[10px] font-medium uppercase text-slate-500">Invoice discount</label>
+			<label for="discount-total-input" class="text-[11px] font-medium uppercase text-slate-500">Invoice discount</label>
 			<input type="number" name="discount_total" id="discount-total-input" step="0.01" min="0" value="{{ old('discount_total', $editingInvoice->discount_total) ?: '' }}" placeholder="0.00" class="mt-0.5 w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-sm tabular-nums shadow-sm">
 		</div>
 		<div class="min-w-[96px] flex-1 rounded border border-slate-100 bg-slate-50 px-2 py-1.5">
-			<p class="text-[10px] font-medium uppercase text-slate-500">Tax</p>
+			<p class="text-[11px] font-medium uppercase text-slate-500">Tax</p>
 			<p class="text-sm font-semibold text-slate-900 tabular-nums" id="summary-tax">{{ number_format((float) $editingInvoice->tax_total, 2) }}</p>
 		</div>
 		<div class="min-w-[96px] flex-1 rounded border border-slate-100 bg-slate-50 px-2 py-1.5">
-			<p class="text-[10px] font-medium uppercase text-slate-500">Paid</p>
+			<p class="text-[11px] font-medium uppercase text-slate-500">Paid</p>
 			<p class="text-sm font-semibold text-slate-900 tabular-nums" id="summary-paid">{{ number_format((float) $editingInvoice->amount_paid, 2) }}</p>
 		</div>
 		@endif
 		<div class="w-full rounded border border-slate-800 bg-slate-900 px-2 py-1.5 text-white">
-			<p class="text-[10px] font-medium uppercase text-slate-400">Due</p>
+			<p class="text-[11px] font-medium uppercase text-slate-400">Due</p>
 			<p class="text-base font-bold tabular-nums" id="summary-due">0.00</p>
 		</div>
 	</div>
@@ -436,6 +448,13 @@
 		<div class="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:p-6">
 			<div id="payment-drawer-error" class="mb-4 hidden rounded-md border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700"></div>
 			<fieldset id="payment-drawer-fieldset" class="m-0 min-h-0 border-0 p-0">
+			@unless ($postedEditMode)
+				{{-- Shared by credit and installment (the drawer only opens for those two). Posted edits use the field in "3. Payment". --}}
+				<div class="mb-4">
+					<label for="drawer-khata-sl-no" class="block text-sm font-semibold text-slate-700">Khata SL No. <span class="text-rose-500">*</span></label>
+					<input type="text" name="khata_sl_no" id="drawer-khata-sl-no" maxlength="50" autocomplete="off" value="{{ old('khata_sl_no', $editInv?->khata_sl_no) }}" placeholder="Serial no. from the khata note" class="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 text-sm placeholder-slate-400 focus:border-slate-500 focus:outline-none focus:ring-1 focus:ring-slate-500">
+				</div>
+			@endunless
 			<div id="payment-drawer-credit" class="hidden space-y-4">
 				<div>
 					<label class="block text-sm font-semibold text-slate-700">Due date <span class="text-rose-500">*</span></label>
@@ -537,7 +556,7 @@
 										'label' => $c->name . ' (' . $c->customer_code . ($c->phone ? ' · ' . $c->phone : '') . ')'
 									])->values()->all();
 								@endphp
-								<div class="mt-1">
+								<div class="mt-1" id="guarantor-select-wrap">
 									<x-searchable-select name="guarantor_id" :options="$customerOptions" :selected="old('guarantor_id', $initialGuarantorId ?? null)" placeholder="Search by name, code, or phone…" />
 								</div>
 							</div>
@@ -1064,6 +1083,14 @@
 		paymentDrawerError.classList.add('hidden');
 		paymentDrawerError.textContent = '';
 
+		const khataInput = document.getElementById('drawer-khata-sl-no');
+		if ((type === 'credit' || type === 'installment') && khataInput && !khataInput.value.trim()) {
+			paymentDrawerError.textContent = 'Khata SL No. required.';
+			paymentDrawerError.classList.remove('hidden');
+			khataInput.focus();
+			return false;
+		}
+
 		if (type === 'credit') {
 			if (!drawerCreditDueDate.value) {
 				paymentDrawerError.textContent = 'Due date required.';
@@ -1175,14 +1202,16 @@
 			openPaymentDrawerEditBtn.classList.remove('hidden');
 			openPaymentDrawerEditBtn.textContent = 'Edit';
 		}
+		const khataValue = document.getElementById('drawer-khata-sl-no')?.value.trim() || '';
+		const khataSuffix = khataValue ? ` · Khata ${khataValue}` : '';
 		if (type === 'credit') {
-			paymentStatusLabel.textContent = `Credit · due ${drawerCreditDueDate.value}`;
+			paymentStatusLabel.textContent = `Credit · due ${drawerCreditDueDate.value}${khataSuffix}`;
 			return;
 		}
 		const count = installmentCountInput.value;
 		const first = installmentFirstDueDateInput.value;
 		const freq = installmentFrequencySelect.options[installmentFrequencySelect.selectedIndex]?.text || '';
-		paymentStatusLabel.textContent = `Inst. · ${count}× ${first} (${freq})`;
+		paymentStatusLabel.textContent = `Inst. · ${count}× ${first} (${freq})${khataSuffix}`;
 	}
 
 	function refreshSubmitEnabled() {
@@ -3280,19 +3309,19 @@
 					<div class="mt-1.5 hidden flex flex-wrap gap-1.5" data-product-inventory></div>
 				</div>
 			</div>
-			<div class="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-9">
+			<div class="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
 				<div class="min-w-0">
-					<label class="mb-1 block text-[11px] font-medium text-slate-600">Quantity</label>
+					<label class="mb-1 block text-xs font-medium text-slate-600">Quantity</label>
 					<input type="text" name="lines[${lineIndex}][qty]" value="${initQty}" inputmode="numeric" autocomplete="off" class="line-qty w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums shadow-sm" required>
 				</div>
 				<div class="min-w-0">
-					<label class="mb-1 block text-[11px] font-medium text-slate-600">Unit price</label>
+					<label class="mb-1 block text-xs font-medium text-slate-600">Unit price</label>
 					<input type="text" name="lines[${lineIndex}][unit_price]" value="${initUnit}" inputmode="decimal" autocomplete="off" placeholder="0.00" readonly class="line-unit-price w-full cursor-default rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm tabular-nums text-slate-800 shadow-sm" required title="Taken from the product sale price">
 				</div>
 				${invoiceLineDiscountUi ? `
 				<div class="relative min-w-0">
 					<div class="installment-discount-lock absolute inset-0 z-10 hidden cursor-not-allowed rounded-lg" tabindex="0" role="note" aria-label="${INSTALLMENT_DISCOUNT_MSG}"><span class="installment-discount-tip pointer-events-none absolute bottom-full left-0 z-50 mb-1 hidden w-60 rounded-md bg-slate-900 px-2.5 py-1.5 text-[11px] font-normal leading-snug text-white shadow-lg">${INSTALLMENT_DISCOUNT_MSG}</span></div>
-					<label class="mb-1 block text-[11px] font-medium text-slate-600">Discount type</label>
+					<label class="mb-1 block text-xs font-medium text-slate-600">Discount type</label>
 					<select name="lines[${lineIndex}][discount_type]" class="line-discount-type w-full rounded-lg border border-slate-300 px-2 py-2 text-sm shadow-sm" title="Percent of line or fixed amount">
 						<option value="percent" ${initDiscFixed ? '' : 'selected'}>Percent off</option>
 						<option value="fixed" ${initDiscFixed ? 'selected' : ''}>Fixed amount off</option>
@@ -3300,7 +3329,7 @@
 				</div>
 				<div class="relative min-w-0">
 					<div class="installment-discount-lock absolute inset-0 z-10 hidden cursor-not-allowed rounded-lg" tabindex="0" role="note" aria-label="${INSTALLMENT_DISCOUNT_MSG}"><span class="installment-discount-tip pointer-events-none absolute bottom-full left-0 z-50 mb-1 hidden w-60 rounded-md bg-slate-900 px-2.5 py-1.5 text-[11px] font-normal leading-snug text-white shadow-lg">${INSTALLMENT_DISCOUNT_MSG}</span></div>
-					<label class="mb-1 block text-[11px] font-medium text-slate-600">Discount value</label>
+					<label class="mb-1 block text-xs font-medium text-slate-600">Discount value</label>
 					<div class="relative">
 						<input type="text" name="lines[${lineIndex}][discount_input]" value="${initDiscVal}" inputmode="decimal" autocomplete="off" class="line-discount-input w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums shadow-sm">
 						<span class="line-discount-suffix pointer-events-none absolute inset-y-0 right-3 hidden items-center text-sm font-medium text-slate-400">%</span>
@@ -3308,31 +3337,31 @@
 				</div>
 				` : ''}
 				<div class="min-w-0">
-					<label class="mb-1 block text-[11px] font-medium text-slate-600">Service charge type</label>
+					<label class="mb-1 block text-xs font-medium text-slate-600">Service charge type</label>
 					<select name="lines[${lineIndex}][service_charge_type]" class="line-service-charge-type w-full rounded-lg border border-slate-300 px-2 py-2 text-sm shadow-sm" title="Percent of line or fixed amount, added to the line total">
 						<option value="fixed" ${initServiceChargePercent ? '' : 'selected'}>Fixed amount</option>
 						<option value="percent" ${initServiceChargePercent ? 'selected' : ''}>Percent of line</option>
 					</select>
 				</div>
 				<div class="min-w-0">
-					<label class="mb-1 block text-[11px] font-medium text-slate-600">Service charge</label>
+					<label class="mb-1 block text-xs font-medium text-slate-600">Service charge</label>
 					<div class="relative">
 						<input type="text" name="lines[${lineIndex}][service_charge_input]" value="${initServiceChargeVal}" inputmode="decimal" autocomplete="off" placeholder="0.00" class="line-service-charge-input w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums shadow-sm" title="Extra service charge for this product line, added to the line total">
 						<span class="line-service-charge-suffix pointer-events-none absolute inset-y-0 right-3 hidden items-center text-sm font-medium text-slate-400">%</span>
 					</div>
 				</div>
 				<div class="min-w-0">
-					<label class="mb-1 block text-[11px] font-medium text-slate-600">Line discount</label>
+					<label class="mb-1 block text-xs font-medium text-slate-600">Line discount</label>
 					<p class="line-discount-amt-display rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-right text-sm font-medium tabular-nums text-slate-800">0.00</p>
 					<p class="line-discount-pct-display mt-0.5 text-right text-[10px] text-slate-500 tabular-nums"></p>
 				</div>
 				<div class="min-w-0">
-					<label class="mb-1 block text-[11px] font-medium text-slate-600">Line total</label>
+					<label class="mb-1 block text-xs font-medium text-slate-600">Line total</label>
 					<p class="line-line-total-display rounded-lg border border-slate-200 bg-slate-900 px-3 py-2 text-right text-sm font-semibold tabular-nums text-white">0.00</p>
 				</div>
 				${invoiceLineProfitUi ? `
 				<div class="min-w-0">
-					<label class="mb-1 block text-[11px] font-medium text-slate-600">Profit</label>
+					<label class="mb-1 block text-xs font-medium text-slate-600">Profit</label>
 					<div class="line-profit-panel rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-right">
 						<p class="line-profit-amount text-sm font-semibold tabular-nums text-slate-500">—</p>
 						<p class="line-profit-rates mt-0.5 text-[10px] tabular-nums text-slate-500">—</p>
@@ -3341,7 +3370,7 @@
 				</div>
 				` : `
 				<div class="min-w-0">
-					<label class="mb-1 block text-[11px] font-medium text-slate-600">Discount limit</label>
+					<label class="mb-1 block text-xs font-medium text-slate-600">Discount limit</label>
 					<p class="line-discount-limit-display rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-right text-sm font-semibold tabular-nums text-slate-700">—</p>
 					<p class="line-discount-limit-hint mt-0.5 text-right text-[10px] text-slate-500 tabular-nums">max you can discount</p>
 				</div>
@@ -3351,7 +3380,7 @@
 			<div class="mt-4 hidden border-t border-slate-100 pt-4" data-line-serial-section>
 				<div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
 					<div class="min-w-0 flex-1">
-						<label class="mb-1 block text-[11px] font-medium text-slate-600">Serial numbers <span class="text-rose-500" data-serial-required-asterisk>*</span></label>
+						<label class="mb-1 block text-xs font-medium text-slate-600">Serial numbers <span class="text-rose-500" data-serial-required-asterisk>*</span></label>
 						<p class="mb-2 text-[11px] text-slate-500 sm:hidden">Pick one serial per unit, or use the scanner at the top.</p>
 						<div class="line-serial-cell text-sm"></div>
 					</div>
@@ -3967,3 +3996,5 @@
 	})();
 })();
 </script>
+
+@include('sales.invoices._customer_insight')

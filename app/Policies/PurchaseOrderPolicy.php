@@ -3,9 +3,19 @@
 namespace App\Policies;
 
 use App\Models\User;
+use Illuminate\Database\Eloquent\Model;
 
 class PurchaseOrderPolicy extends BaseModelPolicy
 {
+    /**
+     * Staff may edit only drafts; once approved only an admin (who passes
+     * before()) may change a purchase order.
+     */
+    public function update(User $user, Model $model): bool
+    {
+        return $model->status === 'draft' && $this->allows($user, 'update');
+    }
+
     public function approve(User $user): bool
     {
         return $this->allows($user, 'approve');

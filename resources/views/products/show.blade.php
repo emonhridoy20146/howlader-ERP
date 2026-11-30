@@ -325,7 +325,7 @@
                                     <td class="px-3 py-2">{{ $po->ordered_at }}</td>
                                     <td class="px-3 py-2">{{ $po->qty_ordered }}</td>
                                     <td class="px-3 py-2">{{ $po->qty_received }}</td>
-                                    <td class="px-3 py-2">{{ number_format($po->unit_cost, 2) }}</td>
+                                    <td class="px-3 py-2">{{ ! empty($canViewPurchasePrice) ? number_format($po->unit_cost, 2) : '—' }}</td>
                                     <td class="px-3 py-2">{{ ucfirst(str_replace('_', ' ', $po->purchase_order_status)) }}</td>
                                 </tr>
                             @empty
@@ -378,7 +378,7 @@
                                     <td class="px-3 py-2">{{ $grn->location_name }}</td>
                                     <td class="px-3 py-2">{{ $grn->received_at }}</td>
                                     <td class="px-3 py-2">{{ $grn->qty_received }}</td>
-                                    <td class="px-3 py-2">{{ number_format($grn->unit_cost, 2) }}</td>
+                                    <td class="px-3 py-2">{{ ! empty($canViewPurchasePrice) ? number_format($grn->unit_cost, 2) : '—' }}</td>
                                     <td class="px-3 py-2">{{ ucfirst($grn->goods_receipt_status) }}</td>
                                 </tr>
                             @empty
@@ -582,7 +582,7 @@
                                                 if (! empty($ev['serial_number'])) {
                                                     $noteBits[] = 'Serial: '.$ev['serial_number'];
                                                 }
-                                                if (! empty($ev['unit_cost_formatted'])) {
+                                                if (! empty($canViewPurchasePrice) && ! empty($ev['unit_cost_formatted'])) {
                                                     $noteBits[] = 'Unit cost '.$ev['unit_cost_formatted'];
                                                 }
                                             @endphp

@@ -370,40 +370,40 @@ class ProductController extends Controller
             'model_number' => $modelNumber === '' ? null : $modelNumber,
         ]);
 
-        $data = $request->validate([
+        // Same fields and rules as the Products page drawer (store()).
+        $data = $request->validate(array_merge([
             'sku' => ['required', 'string', 'max:60', 'unique:products,sku'],
             'barcode' => ['nullable', 'string', 'max:100', 'unique:products,barcode'],
             'brand_id' => ['required', 'exists:brands,id'],
             'category_id' => ['required', 'exists:categories,id'],
             'name' => ['required', 'string', 'max:200'],
             'model_number' => ['nullable', 'string', 'max:100', Rule::unique('products', 'model_number')],
+            'description' => ['nullable', 'string'],
+            'warranty_months' => ['required', 'integer', 'min:0', 'max:120'],
             'default_purchase_price' => ['required', 'numeric', 'min:0'],
             'default_sale_price' => ['required', 'numeric', 'min:0'],
-            'warranty_months' => ['nullable', 'integer', 'min:0', 'max:120'],
-            'unit_of_measure' => ['nullable', 'string', 'max:20'],
-        ]);
+            'maximum_deductible' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'reorder_level' => ['required', 'integer', 'min:0'],
+            'unit_of_measure' => ['required', 'string', 'max:20'],
+            'is_active' => ['nullable', 'boolean'],
+        ], $this->photoUploadRules()));
+
+        $data['is_serialized'] = true;
+        $data['is_active'] = $request->boolean('is_active', true);
+
+        $md = $request->input('maximum_deductible');
+        $data['maximum_deductible'] = ($md === null || $md === '') ? null : round((float) $md, 2);
 
         if (($data['barcode'] ?? '') === '') {
             $data['barcode'] = ProductBarcode::generateUnique();
         }
 
-        $product = Product::create([
-            'sku' => $data['sku'],
-            'barcode' => $data['barcode'],
-            'brand_id' => $data['brand_id'],
-            'category_id' => $data['category_id'],
-            'name' => $data['name'],
-            'model_number' => $data['model_number'],
-            'description' => null,
-            'warranty_months' => (int) ($data['warranty_months'] ?? 0),
-            'default_purchase_price' => $data['default_purchase_price'],
-            'default_sale_price' => $data['default_sale_price'],
-            'maximum_deductible' => null,
-            'reorder_level' => 0,
-            'unit_of_measure' => $data['unit_of_measure'] ?? 'pieces',
-            'is_serialized' => true,
-            'is_active' => true,
-        ]);
+        unset($data['photo'], $data['remove_photo']);
+
+        $product = Product::create($data);
+
+        $photoState = $this->resolvedPhotoPathState($request, 'photos/products/'.$product->id, null);
+        $product->forceFill($photoState)->save();
 
         $product->load(['brand:id,name', 'category:id,name']);
 
@@ -416,6 +416,7 @@ class ProductController extends Controller
                 'search' => Str::lower($product->sku.' '.$product->name),
                 'default_purchase_price' => (float) $product->default_purchase_price,
                 'default_sale_price' => (float) $product->default_sale_price,
+                'maximum_deductible' => $product->maximum_deductible !== null ? (float) $product->maximum_deductible : null,
             ],
         ], 201);
     }

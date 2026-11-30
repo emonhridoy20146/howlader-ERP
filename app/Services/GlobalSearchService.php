@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\BranchAccess;
 use App\Models\Brand;
 use App\Models\Category;
 use App\Models\Customer;
@@ -21,12 +22,18 @@ use App\Models\User;
 use App\Support\GlobalSearchPages;
 use App\Support\SerialLabelCode;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 
 class GlobalSearchService
 {
     private const int LIMIT = 10;
+
+    /** Invoices listed under a customer in the dropdown; the full page lists all. */
+    public const int INVOICES_PER_CUSTOMER_LIVE = 3;
+
+    private const array INVOICE_LIST_STATUSES = ['posted', 'active', 'returned'];
 
     /**
      * @param  array<int, int>  $branchScopeIds
@@ -162,7 +169,141 @@ class GlobalSearchService
             )
             ->orderBy('name')
             ->limit(self::LIMIT)
-            ->get(['id', 'name', 'phone', 'customer_code']);
+            ->get(['id', 'name', 'phone', 'customer_code'])
+            ->tap(fn (Collection $rows) => $this->attachDueSummary($rows, $user))
+            ->tap(fn (Collection $rows) => $this->attachCustomerInvoices($rows, $user));
+    }
+
+    /**
+     * Each customer hit carries their invoices (unpaid first, then latest),
+     * limited to the branches the user may see — same scope as the due line.
+     */
+    private function attachCustomerInvoices(Collection $customers, ?User $user): void
+    {
+        if ($customers->isEmpty()) {
+            return;
+        }
+
+        $branchIds = BranchAccess::allowedIds($user);
+        $invoices = $branchIds === []
+            ? collect()
+            : SalesInvoice::query()
+                ->whereIn('customer_id', $customers->pluck('id'))
+                ->whereIn('status', self::INVOICE_LIST_STATUSES)
+                ->when($branchIds !== null, fn ($q) => $q->whereIn('branch_id', $branchIds))
+                ->with(['lines:id,sales_invoice_id,product_id', 'lines.product:id,name'])
+                ->orderByRaw('CASE WHEN amount_due > 0 THEN 0 ELSE 1 END')
+                ->orderByDesc('invoice_date')
+                ->orderByDesc('id')
+                ->get(['id', 'customer_id', 'invoice_number', 'invoice_date', 'sale_type', 'status', 'grand_total', 'amount_due', 'credit_due_date']);
+
+        $this->attachInvoiceFacts($invoices);
+        $byCustomer = $invoices->groupBy('customer_id');
+
+        foreach ($customers as $customer) {
+            $customer->setAttribute('search_invoices', $byCustomer->get($customer->id, collect())->values());
+        }
+    }
+
+    /**
+     * Adds overdue amount and a short product label to each invoice.
+     */
+    private function attachInvoiceFacts(Collection $invoices): void
+    {
+        if ($invoices->isEmpty()) {
+            return;
+        }
+
+        $today = now()->toDateString();
+        $installmentIds = $invoices
+            ->filter(fn ($inv) => $inv->sale_type === 'installment' && (float) $inv->amount_due > 0)
+            ->pluck('id');
+
+        $installmentOverdue = $installmentIds->isEmpty()
+            ? collect()
+            : DB::table('installment_schedules as s')
+                ->join('installment_plans as p', 'p.id', '=', 's.installment_plan_id')
+                ->whereIn('p.sales_invoice_id', $installmentIds)
+                ->where('s.status', '!=', 'paid')
+                ->where('s.due_date', '<', $today)
+                ->groupBy('p.sales_invoice_id')
+                ->selectRaw('p.sales_invoice_id, SUM(s.due_amount + COALESCE(s.late_fee_amount, 0) - COALESCE(s.paid_amount, 0)) as overdue')
+                ->pluck('overdue', 'sales_invoice_id');
+
+        foreach ($invoices as $inv) {
+            $due = max(0.0, round((float) $inv->amount_due, 2));
+            $overdue = match ($inv->sale_type) {
+                'credit' => $due > 0 && $inv->credit_due_date && $inv->credit_due_date->toDateString() < $today ? $due : 0.0,
+                'installment' => min($due, max(0.0, round((float) ($installmentOverdue[$inv->id] ?? 0), 2))),
+                default => 0.0,
+            };
+
+            $names = $inv->relationLoaded('lines')
+                ? $inv->lines->map(fn ($l) => $l->product?->name)->filter()->unique()->values()
+                : collect();
+
+            $inv->setAttribute('search_overdue', $overdue);
+            $inv->setAttribute('search_products', $names->isEmpty()
+                ? ''
+                : $names->first().($names->count() > 1 ? ' +'.($names->count() - 1).' more' : ''));
+        }
+    }
+
+    /**
+     * Display fields for one invoice in search results (dropdown and full page).
+     *
+     * @return array{number: string, url: string, type: string, type_label: string, products: string, amounts: string, state: string}
+     */
+    public static function invoiceRow(SalesInvoice $inv): array
+    {
+        $total = 'Total '.number_format((float) $inv->grand_total, 2);
+        $due = max(0.0, round((float) $inv->amount_due, 2));
+        $overdue = (float) ($inv->search_overdue ?? 0);
+
+        [$amounts, $state] = match (true) {
+            $inv->status === 'returned' => [$total.' · Returned', 'returned'],
+            $due <= 0.009 => [$total.' · Paid', 'paid'],
+            $overdue > 0.009 => [$total.' · Due '.number_format($due, 2).' · Overdue '.number_format($overdue, 2), 'overdue'],
+            default => [$total.' · Due '.number_format($due, 2), 'due'],
+        };
+
+        return [
+            'number' => (string) $inv->invoice_number,
+            'url' => route('sales.invoices.show', $inv),
+            'type' => (string) $inv->sale_type,
+            'type_label' => match ($inv->sale_type) {
+                'credit' => 'Credit',
+                'installment' => 'Installment',
+                default => 'Cash',
+            },
+            'products' => (string) ($inv->search_products ?? ''),
+            'amounts' => $amounts,
+            'state' => $state,
+        ];
+    }
+
+    /**
+     * Due / overdue / credit totals for each customer hit, limited to the
+     * branches the user may see.
+     */
+    private function attachDueSummary(Collection $customers, ?User $user): void
+    {
+        if ($customers->isEmpty()) {
+            return;
+        }
+
+        $totals = app(CustomerExposureService::class)
+            ->totalsForCustomers($customers->pluck('id')->map(fn ($id) => (int) $id)->all(), BranchAccess::allowedIds($user));
+
+        foreach ($customers as $customer) {
+            $t = $totals[(int) $customer->id] ?? null;
+            $customer->setAttribute('due_summary', $t === null || $t['due'] <= 0
+                ? null
+                : 'Due '.number_format($t['due'], 2)
+                    .' · Overdue '.number_format($t['overdue'], 2)
+                    .' · Credit '.number_format($t['credit_due'], 2));
+            $customer->setAttribute('has_overdue', $t !== null && $t['overdue'] > 0);
+        }
     }
 
     public function minimumQueryLength(string $q): int
@@ -210,7 +351,7 @@ class GlobalSearchService
         }
 
         $query = SalesInvoice::query()
-            ->with('customer:id,name')
+            ->with(['customer:id,name', 'lines:id,sales_invoice_id,product_id', 'lines.product:id,name'])
             ->where(function ($sub) use ($kw): void {
                 $sub->where('invoice_number', 'like', $kw)
                     ->orWhereHas('customer', function ($c) use ($kw): void {
@@ -222,7 +363,9 @@ class GlobalSearchService
 
         $this->applyBranchScope($query, 'branch_id', $contextBranchId, $branchScopeIds);
 
-        return $query->limit(self::LIMIT)->get(['id', 'invoice_number', 'invoice_date', 'grand_total', 'customer_id', 'branch_id']);
+        return $query->limit(self::LIMIT)
+            ->get(['id', 'invoice_number', 'invoice_date', 'grand_total', 'customer_id', 'branch_id', 'sale_type', 'status', 'amount_due', 'credit_due_date'])
+            ->tap(fn (Collection $rows) => $this->attachInvoiceFacts($rows));
     }
 
     /**
@@ -567,8 +710,14 @@ class GlobalSearchService
                 'label' => 'Customers',
                 'items' => $payload['customers']->map(fn ($c) => [
                     'title' => $c->name,
-                    'subtitle' => trim(($c->customer_code ? $c->customer_code : '').($c->customer_code && $c->phone ? ' · ' : '').($c->phone ?? '')),
+                    'subtitle' => trim(($c->phone ?? '').($c->phone && $c->due_summary ? ' · ' : '').($c->due_summary ?? '')),
                     'url' => route('customers.show', $c),
+                    'invoices' => collect($c->search_invoices ?? [])
+                        ->take(self::INVOICES_PER_CUSTOMER_LIVE)
+                        ->map(fn ($inv) => self::invoiceRow($inv))
+                        ->values()
+                        ->all(),
+                    'moreInvoices' => max(0, count($c->search_invoices ?? []) - self::INVOICES_PER_CUSTOMER_LIVE),
                     'actions' => $canRisk ? [[
                         'label' => 'Risk profile: '.$c->name,
                         'url' => route('customers.risk', $c),
@@ -636,6 +785,7 @@ class GlobalSearchService
                         'title' => $inv->invoice_number,
                         'subtitle' => ($inv->customer?->name ?? '—').' · '.($inv->invoice_date?->format('M j, Y') ?? ''),
                         'url' => route('sales.invoices.show', $inv),
+                        'invoice' => self::invoiceRow($inv),
                     ];
                 })->values()->all(),
             ];

@@ -22,6 +22,24 @@ class Product extends Model
             $trimmed = trim((string) $m);
             $product->model_number = $trimmed === '' ? null : $trimmed;
         });
+
+        // Audit trail for price changes, whichever screen made them.
+        static::updated(function (Product $product): void {
+            $fields = ['default_purchase_price', 'default_sale_price', 'maximum_deductible'];
+            $changed = array_values(array_filter($fields, fn ($f) => $product->wasChanged($f)));
+            if ($changed === [] || ! auth()->check()) {
+                return;
+            }
+
+            $before = [];
+            $after = ['product' => $product->sku.' · '.$product->name];
+            foreach ($changed as $f) {
+                $before[$f] = $product->getOriginal($f);
+                $after[$f] = $product->getAttribute($f);
+            }
+
+            app(\App\Services\AuditLogger::class)->record('product.price_changed', $product, $before, $after);
+        });
     }
 
     protected $fillable = [
