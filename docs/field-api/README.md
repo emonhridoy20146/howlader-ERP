@@ -202,7 +202,9 @@ A day:
  "source":"app","correction":null,"locked":false}
 ```
 
-`source`: `app`, `manual`, `system`, `mixed`, `correction` or `none`. `correction` (when set): `{status, first_in, last_out, reason, by_user_id, by_name, at}`.
+`source`: `app`, `manual`, `system`, `mixed`, `correction` or `none`. `correction` (when set): `{status, first_in, last_out, reason, by_user_id, by_name, at, channel}`; `channel` is
+where the latest correction was made, `erp` (ERP day page) or `field_api` (`PUT /attendance-days`), `null` for corrections
+made before 2026-12-04.
 
 Errors use the usual shape `{message, error:{code, details}}`: `VALIDATION_FAILED` (422), `FORBIDDEN` (403),
 `NOT_FOUND` (404), `LOCKED` (409), `FUTURE_DATE`, `PLAN_WINDOW_CLOSED`, `NOT_OFF_DAY` (422).
@@ -213,11 +215,14 @@ With `FIELD_WEBHOOK_ENABLED=true` the existing outbox also sends:
 
 | `type` | When | Ids |
 |---|---|---|
-| `attendance.changed` | a punch was stored, a day corrected or an off-day plan set | `employeeId`, `branchId` |
+| `attendance.changed` | a punch was stored, a day corrected or an off-day plan set | `employeeId`, `branchId`; a correction also sends `date` (`Y-m-d`) and `channel` (`erp` or `field_api`) |
 | `hr_settings.changed` | a branch shift / weekly off changed, or a holiday for that branch (all-branch holidays send one per active branch) | `branchId` |
 | `hr_settings.changed` | an employee's shift / weekly off override or duty rate changed | `employeeId` (+ `branchId` for context) |
 
-Re-read `/attendance-days` (or `/shifts`, `/weekly-offs`, `/holidays`) for the ids given. Days computed from a settings
+Re-read `/attendance-days` (or `/shifts`, `/weekly-offs`, `/holidays`) for the ids given. A correction notice names
+its day, so corrections of different days are separate notices (not coalesced); `channel: field_api` is field-api's own
+correction coming back and can be ignored there. `date` and `channel` are the only non-id fields a body may carry
+(`FieldWebhookEvent::STRING_FIELDS`, exact shapes; anything else is dropped). Days computed from a settings
 change are refreshed on the next read; no bulk recompute runs.
 
 ### ERP screens
@@ -370,6 +375,11 @@ Money is a string with two decimals, as elsewhere in this API. `payment_count` c
 
 ## Changes
 
+- **2026-12-04, correction channel.** Additive: `attendance_days.correction_channel` (nullable, `erp` | `field_api`,
+  migration `2026_12_04_000001_add_correction_channel_to_attendance_days`), set by every correction;
+  `GET /attendance-days` and `PUT /attendance-days/{employee}/{date}` return it as `correction.channel`; the
+  `attendance.changed` notice of a correction adds `date` and `channel`. Lets field-api import ERP corrections as
+  overrides with source `erp` and skip its own. Older field-api versions ignore the new fields.
 - **2026-11-30, payroll v2.** New, off by default (`PAYROLL_V2_ENABLED`): see "Payroll v2" above and
   `docs/hr/payroll-v2.md`. Adds 7 tables, 5 field endpoints, the webhook type `payroll.changed`, ERP payroll screens and
   the permissions `payroll.view|edit|finalize|disburse|advances|targets`. Old salary sheets are not changed; a finalized

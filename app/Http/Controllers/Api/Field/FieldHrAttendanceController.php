@@ -443,6 +443,8 @@ class FieldHrAttendanceController extends Controller
                 'by_user_id' => $d['corrected_by'] !== null ? (int) $d['corrected_by'] : null,
                 'by_name' => $d['corrected_by_name'],
                 'at' => $iso($d['corrected_at']),
+                // erp | field_api; null for corrections made before the column existed.
+                'channel' => $d['correction_channel'] ?? null,
             ] : null,
             'locked' => $d['locked_at'] !== null,
         ];

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\AttendanceDay;
 use App\Models\AttendanceDayCorrection;
 use App\Models\AttendanceEvent;
 use App\Models\Employee;
@@ -101,7 +102,11 @@ class HrAttendanceBoardTest extends TestCase
         $h = AttendanceDayCorrection::query()->sole();
         $this->assertSame('present', $h->before['status']);
         $this->assertSame('absent', $h->after['status']);
-        $this->assertTrue(FieldWebhookEvent::query()->where('type', 'attendance.changed')->exists());
+        $notice = FieldWebhookEvent::query()->where('type', 'attendance.changed')->sole();
+        // A web correction names the day and channel erp: field-api imports it as an ERP override.
+        $this->assertSame('2026-11-23', $notice->toBody()['date']);
+        $this->assertSame('erp', $notice->toBody()['channel']);
+        $this->assertSame('erp', AttendanceDay::query()->where('employee_id', $this->emp->id)->whereDate('attendance_date', '2026-11-23')->value('correction_channel'));
 
         // A later field punch for the same day does not override the manual status.
         $days->recordEvents([['client_id' => 'field-late-1', 'employee_id' => $this->emp->id, 'type' => 'in',
