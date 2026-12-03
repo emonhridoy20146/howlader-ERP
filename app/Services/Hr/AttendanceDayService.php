@@ -285,7 +285,7 @@ class AttendanceDayService
 
                 $result[$employee->id][$date] = $row ? $this->rowToArray($row) + ['holiday_name' => $holiday?->name] : $computed + [
                     'employee_id' => (int) $employee->id, 'locked_at' => null, 'corrected_by' => null, 'corrected_by_name' => null,
-                    'corrected_at' => null, 'correction_reason' => null, 'override_status' => null,
+                    'corrected_at' => null, 'correction_reason' => null, 'correction_channel' => null, 'override_status' => null,
                     'override_first_in' => null, 'override_last_out' => null,
                 ];
             }
@@ -329,7 +329,7 @@ class AttendanceDayService
     {
         $out = ['employee_id' => (int) $row->employee_id, 'attendance_date' => $row->attendance_date->toDateString()];
         foreach (array_merge(self::COMPUTED, ['override_first_in', 'override_last_out', 'override_status', 'corrected_by',
-            'corrected_by_name', 'corrected_at', 'correction_reason', 'locked_at']) as $f) {
+            'corrected_by_name', 'corrected_at', 'correction_reason', 'correction_channel', 'locked_at']) as $f) {
             $out[$f] = $row->{$f};
         }
 
@@ -436,6 +436,8 @@ class AttendanceDayService
             $row->corrected_by_name = $actorName ?? $user?->name;
             $row->corrected_at = now();
             $row->correction_reason = $input['reason'];
+            // Who made the latest correction: the ERP (web page) or field-api (FOS admin). field-api skips its own echo.
+            $row->correction_channel = $channel === 'field_api' ? 'field_api' : 'erp';
             $row->save();
 
             $after = $this->day($employee, $date);
@@ -450,7 +452,7 @@ class AttendanceDayService
                 'corrected_by_name' => $actorName ?? $user?->name,
                 'created_at' => now(),
             ]);
-            $this->notifyAttendance($employee);
+            $this->notifyAttendance($employee, $date, $channel === 'field_api' ? 'field_api' : 'erp');
         });
 
         return $this->day($employee, $date);
@@ -547,9 +549,20 @@ class AttendanceDayService
         }
     }
 
-    public function notifyAttendance(Employee $employee): void
+    /**
+     * attendance.changed for this employee. A correction also names the day (`date`, Y-m-d) and who made it
+     * (`channel`: erp | field_api), so field-api can import ERP corrections and ignore its own.
+     */
+    public function notifyAttendance(Employee $employee, ?string $date = null, ?string $channel = null): void
     {
-        $this->webhooks->record('attendance.changed', ['employeeId' => (int) $employee->id, 'branchId' => $this->branchIdFor($employee)]);
+        $payload = ['employeeId' => (int) $employee->id, 'branchId' => $this->branchIdFor($employee)];
+        if ($date !== null) {
+            $payload['date'] = $date;
+        }
+        if ($channel !== null) {
+            $payload['channel'] = $channel;
+        }
+        $this->webhooks->record('attendance.changed', $payload);
     }
 
     /** One hr_settings.changed per branch (all active branches when $branchId is null) or for one employee. */

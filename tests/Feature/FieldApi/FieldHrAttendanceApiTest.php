@@ -245,7 +245,16 @@ class FieldHrAttendanceApiTest extends TestCase
             ->assertJsonPath('data.overtime_min', 30)
             ->assertJsonPath('data.source', 'correction')
             ->assertJsonPath('data.correction.reason', 'Phone was off')
-            ->assertJsonPath('data.correction.by_name', 'Admin Web: Rahim');
+            ->assertJsonPath('data.correction.by_name', 'Admin Web: Rahim')
+            ->assertJsonPath('data.correction.channel', 'field_api');
+
+        // The webhook names the day and the channel, so field-api can skip its own correction.
+        $notice = FieldWebhookEvent::query()->where('type', 'attendance.changed')->get()
+            ->first(fn ($e) => ($e->payload['date'] ?? null) === '2026-11-23');
+        $this->assertNotNull($notice);
+        $this->assertSame('field_api', $notice->toBody()['channel']);
+        $this->assertSame('2026-11-23', $notice->toBody()['date']);
+        $this->assertSame($this->emp->id, $notice->toBody()['employeeId']);
 
         $h = AttendanceDayCorrection::query()->sole();
         $this->assertSame('half_day', $h->before['status']);

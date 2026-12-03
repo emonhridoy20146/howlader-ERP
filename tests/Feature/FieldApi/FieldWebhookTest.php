@@ -406,6 +406,31 @@ class FieldWebhookTest extends TestCase
         $this->assertNull($this->event('employee.created'));
     }
 
+    public function test_attendance_corrections_carry_date_and_channel_and_keep_days_apart(): void
+    {
+        $this->enableWebhooks();
+        config(['field_api.webhook.url' => '']);
+        $recorder = app(FieldWebhookRecorder::class);
+        $emp = $this->collector->id;
+
+        $recorder->record('attendance.changed', ['employeeId' => $emp, 'date' => '2026-11-23', 'channel' => 'erp']);
+        $recorder->record('attendance.changed', ['employeeId' => $emp, 'date' => '2026-11-24', 'channel' => 'field_api']);
+        // A punch notice (no date) is its own event; a second correction of the same day coalesces.
+        $recorder->record('attendance.changed', ['employeeId' => $emp]);
+        $recorder->record('attendance.changed', ['employeeId' => $emp, 'date' => '2026-11-23', 'channel' => 'field_api']);
+        // Anything of another shape is dropped.
+        $recorder->record('attendance.changed', ['employeeId' => $emp + 1000, 'date' => '23/11/2026', 'channel' => 'phone', 'name' => 'x']);
+
+        $bodies = FieldWebhookEvent::query()->where('type', 'attendance.changed')->get()->map->toBody();
+        $this->assertCount(4, $bodies);
+        $byDate = $bodies->keyBy(fn ($b) => ($b['employeeId'] ?? '').'|'.($b['date'] ?? ''));
+        $this->assertSame('field_api', $byDate["$emp|2026-11-23"]['channel']);
+        $this->assertSame('field_api', $byDate["$emp|2026-11-24"]['channel']);
+        $this->assertArrayNotHasKey('channel', $byDate["$emp|"]);
+        $odd = $byDate[($emp + 1000).'|'];
+        $this->assertSame(['id', 'type', 'occurredAt', 'employeeId'], array_keys($odd));
+    }
+
     public function test_changes_endpoint_lists_events_after_a_cursor(): void
     {
         $this->enableWebhooks();

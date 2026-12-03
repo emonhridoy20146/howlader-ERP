@@ -28,11 +28,14 @@ class AttendanceDay extends Model
     /** Statuses a manual correction may force. */
     public const OVERRIDE_STATUSES = ['present', 'absent', 'half_day', 'holiday', 'weekly_off'];
 
+    /** Where the latest correction was made (correction_channel). */
+    public const CORRECTION_CHANNELS = ['erp', 'field_api'];
+
     protected $fillable = [
         'employee_id', 'attendance_date', 'status', 'day_kind', 'location_id', 'shift_start', 'shift_end',
         'first_in', 'last_out', 'late_min', 'late_kind', 'half_day', 'off_day_duty', 'overtime_min',
         'plan_choice', 'source', 'override_first_in', 'override_last_out', 'override_status',
-        'corrected_by', 'corrected_by_name', 'corrected_at', 'correction_reason', 'locked_at',
+        'corrected_by', 'corrected_by_name', 'corrected_at', 'correction_reason', 'correction_channel', 'locked_at',
     ];
 
     protected function casts(): array

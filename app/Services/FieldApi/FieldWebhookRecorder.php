@@ -34,8 +34,10 @@ final class FieldWebhookRecorder
     }
 
     /**
-     * @param  array<string, int|null>|Closure(): (array<string, int|null>|null)  $ids  ids, or a closure run after commit
-     *                                                                                  that returns them (null = skip)
+     * Ids, plus the allowed string fields of FieldWebhookEvent::STRING_FIELDS (`date`, `channel`), or a closure run
+     * after commit that returns them (null = skip).
+     *
+     * @param  array<string, int|string|null>|Closure(): (array<string, int|string|null>|null)  $ids
      */
     public function record(string $type, array|Closure $ids): void
     {
@@ -69,7 +71,7 @@ final class FieldWebhookRecorder
         return isset($this->createdPaymentIds[$paymentId]);
     }
 
-    /** @param array<string, int|null> $ids */
+    /** @param array<string, int|string|null> $ids */
     private function store(string $type, array $ids): void
     {
         if (! self::enabled()) {
@@ -91,6 +93,12 @@ final class FieldWebhookRecorder
 
         // hr_settings.changed is keyed by branch or by employee; keep the two apart.
         $dedupeKey = $type.'|'.($mainField === self::mainIdField($type) ? '' : $mainField.':').$mainId;
+        $strings = FieldWebhookEvent::cleanStrings($ids);
+        // A correction names its day: corrections of different days are not merged into one notice.
+        if (isset($strings['date'])) {
+            $dedupeKey .= '|'.$strings['date'];
+        }
+        $clean += $strings;
         $now = now();
         $payload = ['occurredAt' => $now->copy()->utc()->format('Y-m-d\TH:i:s.v\Z')] + $clean;
         $window = max(0, (int) config('field_api.webhook.coalesce_seconds', 10));

@@ -54,6 +54,15 @@ class FieldWebhookEvent extends Model
     /** Id fields a payload may carry, in body order. */
     public const ID_FIELDS = ['customerId', 'salesInvoiceId', 'paymentId', 'employeeId', 'branchId'];
 
+    /**
+     * Non-id fields a payload may carry, with the exact shape allowed (anything else is dropped, so no PII or
+     * amounts can leak): attendance.changed from a correction names the day and who made it.
+     */
+    public const STRING_FIELDS = [
+        'date' => '/^\d{4}-\d{2}-\d{2}$/',
+        'channel' => '/^(erp|field_api)$/',
+    ];
+
     public const UPDATED_AT = null;
 
     protected $table = 'field_webhook_events';
@@ -82,7 +91,7 @@ class FieldWebhookEvent extends Model
 
     /**
      * The JSON body sent to the field system and listed by /changes:
-     * {id, type, occurredAt, customerId?, salesInvoiceId?, paymentId?, employeeId?, branchId?}.
+     * {id, type, occurredAt, customerId?, salesInvoiceId?, paymentId?, employeeId?, branchId?, date?, channel?}.
      *
      * @return array<string, mixed>
      */
@@ -95,7 +104,29 @@ class FieldWebhookEvent extends Model
                 $body[$field] = (int) $payload[$field];
             }
         }
+        foreach (self::cleanStrings($payload) as $field => $value) {
+            $body[$field] = $value;
+        }
 
         return $body;
+    }
+
+    /**
+     * The allowed string fields of a payload (STRING_FIELDS), dropping anything of another shape.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, string>
+     */
+    public static function cleanStrings(array $payload): array
+    {
+        $out = [];
+        foreach (self::STRING_FIELDS as $field => $pattern) {
+            $v = $payload[$field] ?? null;
+            if (is_string($v) && preg_match($pattern, $v) === 1) {
+                $out[$field] = $v;
+            }
+        }
+
+        return $out;
     }
 }
