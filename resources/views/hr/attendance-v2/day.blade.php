@@ -28,7 +28,11 @@
             @endforeach
         </div>
         @if ($locked)<p class="mt-3 text-sm text-slate-500">This month's salary sheet is finalized: the day is locked.</p>@endif
-        <a href="{{ route('hr.attendance.index', ['date' => $date]) }}" class="mt-4 inline-flex rounded-lg border border-slate-300 px-3 py-1.5 text-sm">Back</a>
+        <div class="mt-4 flex flex-wrap gap-2">
+            <a href="{{ route('hr.attendance.v2.month', ['month' => substr($date, 0, 7), 'employee_id' => $employee->id]) }}" class="inline-flex rounded-lg border border-slate-300 px-3 py-1.5 text-sm">Monthly board</a>
+            <a href="{{ route('hr.attendance.index', ['date' => $date]) }}" class="inline-flex rounded-lg border border-slate-300 px-3 py-1.5 text-sm">Daily entry</a>
+        </div>
+        @if ($day['corrected_at'])<p class="mt-3 text-sm text-indigo-700">Manually corrected by {{ $day['corrected_by_name'] ?? '—' }} — manual values win over later app/field punches. Reason: {{ $day['correction_reason'] }}</p>@endif
     </section>
 
     @if ($canCorrect && ! $locked)
@@ -49,6 +53,14 @@
                 <div class="md:col-span-2"><label class="text-xs font-semibold uppercase text-slate-500">Reason</label><input type="text" name="reason" required minlength="3" maxlength="500" class="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm"></div>
                 <div class="md:col-span-5"><button class="rounded-lg bg-slate-900 px-4 py-2 text-sm text-white">Save correction</button></div>
             </form>
+            @if ($day['status'] !== 'absent')
+                <form method="post" action="{{ route('hr.attendance.v2.day.correct', [$employee, $date]) }}" class="mt-4 flex flex-wrap items-end gap-2 border-t border-slate-100 pt-4">
+                    @csrf @method('PUT')
+                    <input type="hidden" name="status" value="absent">
+                    <div class="grow"><label class="text-xs font-semibold uppercase text-slate-500">Reason for marking absent</label><input type="text" name="reason" required minlength="3" maxlength="500" class="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm"></div>
+                    <button class="rounded-lg bg-rose-600 px-4 py-2 text-sm text-white">Mark absent</button>
+                </form>
+            @endif
         </section>
     @endif
 
@@ -79,7 +91,8 @@
                     <tr>
                         <td class="py-2 pr-3 tabular-nums">{{ $h->created_at?->format('d M Y H:i') }}</td>
                         <td class="py-2 pr-3">{{ $h->corrected_by_name ?? '—' }} <span class="text-xs text-slate-400">({{ $h->channel }})</span></td>
-                        <td class="py-2 pr-3">{{ str_replace('_', ' ', $h->before['status'] ?? '') }} → {{ str_replace('_', ' ', $h->after['status'] ?? '') }}</td>
+                        <td class="py-2 pr-3">{{ str_replace('_', ' ', $h->before['status'] ?? '') }} → {{ str_replace('_', ' ', $h->after['status'] ?? '') }}
+                            <div class="text-xs text-slate-500">In/out: {{ $hm($h->before['first_in'] ?? null) ?: '—' }}–{{ $hm($h->before['last_out'] ?? null) ?: '—' }} → {{ $hm($h->after['first_in'] ?? null) ?: '—' }}–{{ $hm($h->after['last_out'] ?? null) ?: '—' }}</div></td>
                         <td class="py-2 pr-3">{{ $h->reason }}</td>
                     </tr>
                 @empty

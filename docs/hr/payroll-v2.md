@@ -37,7 +37,12 @@ Days still `pending` (the month is not over) are not deducted; the sheet warns, 
 - **Line** `/hr/payroll/lines/{id}`: all figures, edit form (tick the values you change, a reason is required; an empty
   ticked value goes back to the calculated one), history of every change and the payments made.
 - **Salary components** `/hr/payroll/salary-structures`: the six components and the off-day rate per employee.
-- **Employee advances** `/hr/payroll/advances`: give an advance; outstanding per employee.
+- **Employee advances** `/hr/payroll/advances`: give an advance; outstanding per employee. With `payroll.advances.manage`
+  an advance can be **edited** or **cancelled** (soft delete: the row stays, marked cancelled) — both need a reason.
+  A change to amount / date / wallet posts a reversal (source `employee_advance_reversal`) and a new entry; a cancel posts
+  the reversal only. Every change is kept in `employee_advance_changes` (who, when, before → after, reason) and shown under
+  the advance. Refused once any part of the advance was recovered on a finalized payroll (recoveries are matched to
+  advances oldest first). Cancelled advances are left out of balances, sheets and the field API `/advances` list.
 - **Employee targets** `/hr/payroll/targets?month=YYYY-MM`: one sales and/or collection target per employee and month
   (single total across branches) with achievement and the per-branch breakdown. Branch targets are separate and unchanged.
 
@@ -74,6 +79,7 @@ The three accounts are created on first use if they do not exist (codes in `conf
 | `payroll.finalize` | Finalize a month (posts the GL, locks attendance) |
 | `payroll.disburse` | Pay salaries |
 | `payroll.advances` | Give advances |
+| `payroll.advances.manage` | Edit / cancel advances (with reason) |
 | `payroll.targets` | Set employee targets |
 
 Admins have all of them. Field API: reads need the field token; `PUT /employee-targets` needs `field-api.hr-write`.

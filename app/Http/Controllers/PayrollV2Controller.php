@@ -223,9 +223,9 @@ class PayrollV2Controller extends Controller
     public function advancesIndex(Request $request): View
     {
         $this->need($request, 'payroll.view');
-        $list = EmployeeAdvance::query()->with(['employee', 'wallet', 'creator'])->orderByDesc('advance_date')->orderByDesc('id')->paginate(50);
+        $list = EmployeeAdvance::query()->with(['employee', 'wallet', 'creator', 'canceller', 'history'])->orderByDesc('advance_date')->orderByDesc('id')->paginate(50);
         $employees = Employee::query()->where('is_active', true)->orderBy('employee_code')->get();
-        $withAdvances = EmployeeAdvance::query()->distinct()->pluck('employee_id')->map(fn ($i) => (int) $i)->all();
+        $withAdvances = EmployeeAdvance::query()->active()->distinct()->pluck('employee_id')->map(fn ($i) => (int) $i)->all();
 
         return view('hr.payroll-v2.advances', [
             'advances' => $list,
@@ -234,6 +234,8 @@ class PayrollV2Controller extends Controller
             'names' => Employee::query()->whereIn('id', $withAdvances)->get()->keyBy('id'),
             'wallets' => Wallet::query()->where('is_active', true)->orderBy('name')->get(),
             'canEdit' => $this->can($request, 'payroll.advances'),
+            'canManage' => $this->can($request, 'payroll.advances.manage'),
+            'wallets_by_id' => Wallet::query()->get(['id', 'name'])->keyBy('id'),
             'today' => $this->attendance->today(),
         ]);
     }
@@ -257,6 +259,40 @@ class PayrollV2Controller extends Controller
         }
 
         return back()->with('status', 'Advance recorded.');
+    }
+
+    public function updateAdvance(Request $request, EmployeeAdvance $advance): RedirectResponse
+    {
+        $user = $this->need($request, 'payroll.advances.manage');
+        $data = $request->validate([
+            'advance_date' => ['required', 'date'],
+            'amount' => ['required', 'numeric', 'min:0.01'],
+            'wallet_id' => ['required', 'integer', 'exists:wallets,id'],
+            'planned_monthly_deduction' => ['nullable', 'numeric', 'min:0.01'],
+            'notes' => ['nullable', 'string', 'max:255'],
+            'reason' => ['required', 'string', 'min:3', 'max:500'],
+        ]);
+        $data['advance_date'] = CarbonImmutable::parse($data['advance_date'])->toDateString();
+        try {
+            $this->advances->update($advance, $data, $data['reason'], $user);
+        } catch (PayrollException $e) {
+            return back()->withInput()->withErrors(['advance' => $e->getMessage()]);
+        }
+
+        return redirect()->route('hr.payroll.advances')->with('status', 'Advance #'.$advance->id.' updated.');
+    }
+
+    public function cancelAdvance(Request $request, EmployeeAdvance $advance): RedirectResponse
+    {
+        $user = $this->need($request, 'payroll.advances.manage');
+        $data = $request->validate(['reason' => ['required', 'string', 'min:3', 'max:500']]);
+        try {
+            $this->advances->cancel($advance, $data['reason'], $user);
+        } catch (PayrollException $e) {
+            return back()->withErrors(['advance' => $e->getMessage()]);
+        }
+
+        return redirect()->route('hr.payroll.advances')->with('status', 'Advance #'.$advance->id.' cancelled.');
     }
 
     // ---------------------------------------------------------------- targets

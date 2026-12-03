@@ -66,7 +66,7 @@ class FieldPayrollController extends Controller
     {
         try {
             $employeeId = $this->optionalId($request, 'employee_id');
-            $list = EmployeeAdvance::query()->when($employeeId, fn ($q) => $q->where('employee_id', $employeeId))
+            $list = EmployeeAdvance::query()->active()->when($employeeId, fn ($q) => $q->where('employee_id', $employeeId))
                 ->orderBy('employee_id')->orderBy('advance_date')->orderBy('id')->get();
             $ids = $employeeId ? [$employeeId] : $list->pluck('employee_id')->unique()->map(fn ($i) => (int) $i)->values()->all();
             $balances = $this->advances->balances($ids);
