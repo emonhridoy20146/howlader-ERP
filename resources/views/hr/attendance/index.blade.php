@@ -10,6 +10,7 @@
     <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap gap-2">
             @if (\App\Services\Hr\AttendanceDayService::enabled())
+                <a href="{{ route('hr.attendance.v2.month', ['month' => substr($filters['date'], 0, 7), 'location_id' => $filters['location_id'] ?: null]) }}" class="rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800">Monthly board</a>
                 <a href="{{ route('hr.attendance.v2.settings') }}" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Shifts, offs &amp; holidays</a>
             @endif
             <a href="{{ route('hr.attendance.monthly-report', ['year' => \Carbon\Carbon::parse($filters['date'])->year, 'month' => \Carbon\Carbon::parse($filters['date'])->month, 'department_id' => $filters['department_id'], 'location_id' => $filters['location_id'] ?? '', 'q' => $filters['q'] ?? '']) }}" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Monthly report</a>

@@ -164,6 +164,7 @@ Route::middleware(['auth', 'active-user', 'route-access', 'branch-documents'])->
             Route::put('settings/employee', [\App\Http\Controllers\HrAttendanceV2Controller::class, 'updateEmployee'])->name('settings.employee');
             Route::post('settings/holidays', [\App\Http\Controllers\HrAttendanceV2Controller::class, 'storeHoliday'])->name('settings.holidays.store');
             Route::delete('settings/holidays/{holiday}', [\App\Http\Controllers\HrAttendanceV2Controller::class, 'destroyHoliday'])->name('settings.holidays.destroy');
+            Route::get('month', [\App\Http\Controllers\HrAttendanceV2Controller::class, 'month'])->name('month');
             Route::get('days/{employee}/{date}', [\App\Http\Controllers\HrAttendanceV2Controller::class, 'day'])->where('date', '\d{4}-\d{2}-\d{2}')->name('day');
             Route::put('days/{employee}/{date}', [\App\Http\Controllers\HrAttendanceV2Controller::class, 'correct'])->where('date', '\d{4}-\d{2}-\d{2}')->name('day.correct');
         });
@@ -183,6 +184,8 @@ Route::middleware(['auth', 'active-user', 'route-access', 'branch-documents'])->
             Route::put('salary-structures/{employee}', 'updateStructure')->name('structures.update');
             Route::get('advances', 'advancesIndex')->name('advances');
             Route::post('advances', 'storeAdvance')->name('advances.store');
+            Route::put('advances/{advance}', 'updateAdvance')->whereNumber('advance')->name('advances.update');
+            Route::delete('advances/{advance}', 'cancelAdvance')->whereNumber('advance')->name('advances.cancel');
             Route::get('targets', 'targetsIndex')->name('targets');
             Route::put('targets', 'updateTargets')->name('targets.update');
             Route::get('lines/{line}', 'editLine')->name('lines.edit');

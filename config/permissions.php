@@ -687,6 +687,11 @@ return [
                             'description' => 'Record an advance paid to an employee from a wallet (posts to the GL).',
                             'sensitive' => true,
                         ],
+                        'payroll.advances.manage' => [
+                            'label' => 'Edit / cancel employee advances',
+                            'description' => 'Change or cancel an employee advance with a reason (reverses and re-posts the GL; blocked once recovered by a finalized payroll).',
+                            'sensitive' => true,
+                        ],
                         'payroll.targets' => [
                             'label' => 'Set employee targets',
                             'description' => 'Set monthly sales / collection targets per employee.',
