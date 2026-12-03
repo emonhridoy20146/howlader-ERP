@@ -692,11 +692,29 @@ final class Navigation
                             [
                                 'label' => 'Attendance',
                                 'route' => 'hr.attendance.index',
-                                'match' => ['hr.attendance.*'],
+                                'match' => ['hr.attendance.index', 'hr.attendance.store', 'hr.attendance.monthly-report*', 'hr.attendance.v2.day*'],
                                 'icon' => 'calendar',
                                 'can' => ['viewAny', \App\Models\AttendanceRecord::class],
                                 'keywords' => 'present absent punch roster timesheet',
                             ],
+                            ...(config('hr_attendance.v2_enabled') ? [
+                                [
+                                    'label' => 'Attendance month',
+                                    'route' => 'hr.attendance.v2.month',
+                                    'match' => ['hr.attendance.v2.month'],
+                                    'icon' => 'calendar',
+                                    'can' => ['viewAny', \App\Models\AttendanceRecord::class],
+                                    'keywords' => 'monthly board calendar absent override correction reason',
+                                ],
+                                [
+                                    'label' => 'Attendance settings',
+                                    'route' => 'hr.attendance.v2.settings',
+                                    'match' => ['hr.attendance.v2.settings*'],
+                                    'icon' => 'calendar',
+                                    'can' => ['viewAny', \App\Models\AttendanceRecord::class],
+                                    'keywords' => 'shift weekly off holiday grace late',
+                                ],
+                            ] : []),
                             [
                                 'label' => 'Leave requests',
                                 'route' => 'hr.leave-requests.index',
