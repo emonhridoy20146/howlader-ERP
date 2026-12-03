@@ -7,6 +7,7 @@ use App\Models\Location;
 use App\Models\Payment;
 use App\Models\SalesInvoice;
 use App\Services\InstallmentAdvanceService;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Sales and collections per branch and per employee for GET /api/field/v1/performance. Read-only.
@@ -148,7 +149,10 @@ final class FieldPerformanceReport
         $channel = "CASE WHEN payments.source = 'field_app' OR (payments.source IS NULL AND payments.notes LIKE ?) THEN 'field_app' ELSE 'office' END";
         $bindings = [InstallmentAdvanceService::REFERENCE, Payment::FIELD_APP_NOTE_PREFIX.'%'];
 
-        return SalesInvoice::query()
+        // The CASE labels are computed in a subquery and grouped outside it:
+        // MySQL ONLY_FULL_GROUP_BY cannot match a GROUP BY CASE that carries
+        // bound placeholders against the same CASE in the select list.
+        $lines = SalesInvoice::query()
             ->countedAsPostedSale()
             ->excludingFullyReturned()
             ->join('payment_allocations', 'payment_allocations.sales_invoice_id', '=', 'sales_invoices.id')
@@ -160,11 +164,15 @@ final class FieldPerformanceReport
             ->when($employeeId !== null, fn ($q) => $q->where('payments.referrer_employee_id', $employeeId))
             ->toBase()
             ->selectRaw(
-                "sales_invoices.branch_id, payments.referrer_employee_id as employee_id, {$kind} as kind, {$channel} as channel,"
-                .' COUNT(DISTINCT payments.id) as payment_count, COALESCE(SUM(payment_allocations.allocated_amount), 0) as amount',
+                "sales_invoices.branch_id as branch_id, payments.referrer_employee_id as employee_id, {$kind} as kind, {$channel} as channel,"
+                .' payments.id as payment_id, payment_allocations.allocated_amount as allocated_amount',
                 $bindings,
-            )
-            ->groupByRaw("sales_invoices.branch_id, payments.referrer_employee_id, {$kind}, {$channel}", $bindings)
+            );
+
+        return DB::query()
+            ->fromSub($lines, 'collection_lines')
+            ->selectRaw('branch_id, employee_id, kind, channel, COUNT(DISTINCT payment_id) as payment_count, COALESCE(SUM(allocated_amount), 0) as amount')
+            ->groupBy('branch_id', 'employee_id', 'kind', 'channel')
             ->get();
     }
 
